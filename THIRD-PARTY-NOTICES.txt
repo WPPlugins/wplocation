@@ -1,0 +1,8 @@
+Third-party libraries
+
+This plugin includes the following libraries in vendor/. The license texts are included with each library. The plugin distribution is GPL version 3 or later.
+
+* MaxMind DB Reader, version 1.14.0 — Apache License 2.0. See vendor/maxmind-db/reader/LICENSE. https://github.com/maxmind/MaxMind-DB-Reader-php
+* Composer autoloader — MIT License. See vendor/composer/LICENSE. https://getcomposer.org/
+
+Data providers are not bundled. If an administrator supplies a database, the database is subject to its own provider's terms.

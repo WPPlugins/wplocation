@@ -1,0 +1,10 @@
+{
+  "name": "wplocation/wplocation",
+  "description": "Country visibility rules for WordPress",
+  "type": "wordpress-plugin",
+  "license": "GPL-3.0-or-later",
+  "require": {
+    "php": ">=7.4",
+    "maxmind-db/reader": "^1.14"
+  }
+}
