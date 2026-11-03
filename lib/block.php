@@ -45,7 +45,13 @@ function wplocation_sanitize_visible_content($html) {
 /** Server-rendered country visibility block. */
 function wplocation_register_block() {
     wp_register_script('wplocation-block-editor', plugins_url('assets/js/block.js', dirname(__FILE__)), array('wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-i18n'), WPLOCATION_VERSION, true);
+    wp_localize_script('wplocation-block-editor', 'wplocation_block_data', array('countries' => wplocation_country_code_map()));
+    wp_set_script_translations('wplocation-block-editor', 'wplocation');
+    wp_register_style('wplocation-block-editor', plugins_url('assets/css/block-editor.css', dirname(__FILE__)), array(), WPLOCATION_VERSION);
     register_block_type('wplocation/country-content', array(
+        'api_version' => 3,
+        'editor_style' => 'wplocation-block-editor',
+        'supports' => array('html' => false),
         'editor_script' => 'wplocation-block-editor',
         'attributes' => array('countries' => array('type' => 'string', 'default' => ''), 'mode' => array('type' => 'string', 'default' => 'include')),
         'render_callback' => 'wplocation_render_country_block',

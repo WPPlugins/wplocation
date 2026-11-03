@@ -19,6 +19,7 @@ function wplocation_display_country($atts) {
 
 function wplocation_filter_location($atts, $content = null) {
     $atts = shortcode_atts(array('country' => '', 'exclude_country' => ''), $atts, 'wplocation_target');
+    if (!is_string($atts['country']) || !is_string($atts['exclude_country'])) { return ''; }
     $iso = wplocation_get_country_iso(wplocation_get_ipaddress());
     if (!$iso) {
         return ''; // Unknown location has historically hidden shortcode content.
@@ -27,6 +28,7 @@ function wplocation_filter_location($atts, $content = null) {
     $matches = array_map('strtolower', array_filter(array($iso, $name)));
     $include = array_map('strtolower', wplocation_to_Array($atts['country']));
     $exclude = array_map('strtolower', wplocation_to_Array($atts['exclude_country']));
+    if (!wplocation_country_tokens_valid($include) || !wplocation_country_tokens_valid($exclude)) { return ''; }
     if (array_intersect($exclude, $matches)) {
         return '';
     }

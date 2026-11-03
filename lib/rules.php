@@ -1,8 +1,24 @@
 <?php
 if (!defined('ABSPATH')) { exit; }
 /** Country rules read existing 1.0 storage without migrating it. */
+/** Only known country names/codes can define an audience, including old BQ labels. */
+function wplocation_country_tokens_valid($countries) {
+    static $known = null;
+    if ($known === null) {
+        $known = array();
+        foreach (wplocation_country_code_map() as $iso => $name) { $known[strtolower($iso)] = true; $known[strtolower($name)] = true; }
+        $known['bonaire'] = true;
+        $known['saint eustatius and saba'] = true;
+    }
+    foreach ($countries as $country) {
+        if (!is_string($country) || !isset($known[strtolower(trim($country))])) { return false; }
+    }
+    return true;
+}
+
 function wplocation_rule_allows($countries, $action, $iso) {
-    if (!is_array($countries) || !$countries) { return true; }
+    if ($countries === '' || $countries === null || $countries === false || $countries === array()) { return true; }
+    if (!is_array($countries) || !wplocation_country_tokens_valid($countries) || !in_array($action, array('include', 'exclude'), true)) { return false; }
     // Unknown must not reveal content with an active targeting rule.
     if (!$iso) { return false; }
     $name = wplocation_iso_to_country($iso);

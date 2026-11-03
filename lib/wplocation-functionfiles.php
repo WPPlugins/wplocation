@@ -7,7 +7,9 @@ function wplocation_to_Array( $data = "" )
         return array();
 
     if ( is_array( $data ) )
-        return array_map('trim', $data );
+        return array_values(array_filter(array_map('trim', array_filter($data, 'is_string')), 'strlen'));
+
+    if (!is_string($data)) { return array(); }
 
     foreach (wplocation_country_code_map() as $code => $name) {
         if (strpos($name, ',') !== false) { $data = str_ireplace($name, $code, $data); }
@@ -78,6 +80,11 @@ function wplocation_is_valid_ipv6($ipv6)
 
 function wplocation_get_country_iso($address) {
     static $results = array();
+    if (!is_string($address) || !filter_var($address, FILTER_VALIDATE_IP)) { return false; }
+    $provided = apply_filters('wplocation_pre_country_iso', null, $address);
+    if ($provided !== null) {
+        return is_string($provided) && preg_match('/^[A-Z]{2}$/', $provided) && isset(wplocation_country_code_map()[$provided]) ? $provided : false;
+    }
     $database = wplocation_database_path();
     if (!is_string($address) || !filter_var($address, FILTER_VALIDATE_IP) || !is_file($database)) {
         return false;

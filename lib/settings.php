@@ -14,6 +14,40 @@ function wplocation_create_menu() {
 function wplocation_admin_sections() {
     return array('overview' => __('Overview', 'wplocation'), 'categories' => __('Categories', 'wplocation'), 'pages' => __('Pages', 'wplocation'), 'posts' => __('Posts', 'wplocation'), 'shortcode' => __('Shortcodes', 'wplocation'), 'settings' => __('Settings', 'wplocation'), 'diagnostics' => __('Diagnostics', 'wplocation'), 'logs' => __('Activity log', 'wplocation'), 'addons' => __('Add-ons & Upgrade', 'wplocation'));
 }
+/** Toggle only known, separately installed add-ons; their saved settings stay intact. */
+add_action('admin_post_wplocation_toggle_addon', function () {
+    if (!current_user_can('activate_plugins')) { wp_die(esc_html__('You cannot manage plugins.', 'wplocation'), '', array('response' => 403)); }
+    $key = isset($_POST['addon']) && is_string($_POST['addon']) ? sanitize_key(wp_unslash($_POST['addon'])) : '';
+    $addons = wplocation_installed_addons();
+    if (!isset($addons[$key])) { wp_die(esc_html__('Unknown add-on.', 'wplocation'), '', array('response' => 400)); }
+    check_admin_referer('wplocation_toggle_addon_' . $key);
+    require_once ABSPATH . 'wp-admin/includes/plugin.php';
+    $file = $addons[$key]['file'];
+    if (!file_exists(WP_PLUGIN_DIR . '/' . $file)) { wp_die(esc_html__('Install the add-on before switching it on.', 'wplocation'), '', array('response' => 400)); }
+    if (is_multisite() && is_plugin_active_for_network($file) && !current_user_can('manage_network_plugins')) {
+        wp_die(esc_html__('Only a network administrator can change a network-active add-on.', 'wplocation'), '', array('response' => 403));
+    }
+    $turn_on = isset($_POST['enable']) && $_POST['enable'] === '1';
+    if ($turn_on) {
+        if ($addons[$key]['requires_pro'] && !is_plugin_active('wplocation-pro/wplocation-pro.php')) {
+            wp_die(esc_html__('Activate WPLocation Pro first.', 'wplocation'), '', array('response' => 400));
+        }
+        $result = activate_plugin($file, '', is_multisite() && is_plugin_active_for_network($file), false);
+        if (is_wp_error($result)) { wp_die(esc_html($result->get_error_message()), '', array('response' => 400)); }
+    } else {
+        deactivate_plugins($file, false, is_multisite() && is_plugin_active_for_network($file));
+    }
+    if (function_exists('wplocation_purge_supported_cache')) { wplocation_purge_supported_cache(); }
+    wp_safe_redirect(wplocation_admin_url(array('tab' => 'addons', 'addon_changed' => $key)));
+    exit;
+});
+function wplocation_installed_addons() {
+    return array(
+        'cloudfront' => array('name' => __('CloudFront Country Source', 'wplocation'), 'file' => 'wplocation-cloudfront-country/wplocation-cloudfront-country.php', 'description' => __('Use verified CloudFront viewer headers from your own distribution. After activation, configure and enable the source separately.', 'wplocation'), 'url' => 'https://wplocation.com/add-ons/cloudfront-country-source/', 'requires_pro' => true),
+        'affiliate' => array('name' => __('Affiliate Link Localization', 'wplocation'), 'file' => 'wplocation-affiliate-links/wplocation-affiliate-links.php', 'description' => __('Choose approved Amazon Associates or Impact links by visitor country.', 'wplocation'), 'url' => 'https://wplocation.com/add-ons/affiliate-link-localization/', 'requires_pro' => true),
+        'agency' => array('name' => __('Agency Toolkit', 'wplocation'), 'file' => 'wplocation-agency-toolkit/wplocation-agency-toolkit.php', 'description' => __('Review and transfer country rules under an eligible Agency plan.', 'wplocation'), 'url' => 'https://wplocation.com/add-ons/agency-toolkit/', 'requires_pro' => true),
+    );
+}
 /** Preserve bookmarked legacy URLs without leaving a second menu entry. */
 function wplocation_redirect_legacy_admin_page() {
     // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- This GET only redirects a bookmarked admin URL; it changes no settings.
@@ -213,8 +247,8 @@ function wplocation_settings_page() {
             echo '<div class="notice notice-success"><p>' . esc_html__('Audience saved. Purge page and CDN caches before testing changes.', 'wplocation') . '</p></div>';
         }
     }
-    echo '<div class="wrap wplocation-admin"><h1 class="screen-reader-text">WPLocation</h1><div class="wplocation-heading"><div><p class="wplocation-eyebrow">' . esc_html__('COUNTRY PERSONALIZATION', 'wplocation') . '</p><div class="wplocation-display-title" aria-hidden="true">WPLocation</div><p>' . esc_html__('Create country rules, manage location data and see what needs attention.', 'wplocation') . '</p></div><a class="button button-primary" href="' . esc_url(wplocation_admin_url(array('tab' => 'settings'))) . '">' . esc_html__('Manage settings', 'wplocation') . '</a></div>';
-    if (!is_file(wplocation_database_path())) { echo '<div class="notice notice-warning"><p>' . esc_html__('No local country database is configured. Targeted content is hidden until location can be detected; see Diagnostics and check your cache.', 'wplocation') . '</p></div>'; }
+    wplocation_render_admin_header($tab);
+    if (!is_file(wplocation_database_path()) && !wplocation_country_source_admin_status()) { echo '<div class="notice notice-warning"><p>' . esc_html__('No country source is configured. Targeted content is hidden until location can be detected; see Diagnostics and check your cache.', 'wplocation') . '</p></div>'; }
     echo '<nav class="wplocation-tabs" aria-label="' . esc_attr__('WPLocation sections', 'wplocation') . '">';
     foreach (wplocation_admin_sections() as $key => $label) {
         echo '<a class="wplocation-tab ' . ($key === $tab ? 'is-active' : '') . '" ' . ($key === $tab ? 'aria-current="page" ' : '') . 'href="' . esc_url(wplocation_admin_url(array('tab' => $key))) . '">' . esc_html($label) . '</a>';
@@ -224,10 +258,10 @@ function wplocation_settings_page() {
         wplocation_render_overview();
     } elseif ($tab === 'shortcode') {
         echo '<div class="wplocation-section-heading"><p class="wplocation-label">' . esc_html__('CONTENT TOOLS', 'wplocation') . '</p><h2>' . esc_html__('Shortcodes', 'wplocation') . '</h2><p>' . esc_html__('Copy these examples into post or page content. A visitor whose country is unknown does not see targeted content.', 'wplocation') . '</p></div>';
-        echo '<section class="wplocation-panel"><h3>' . esc_html__('Show content by country', 'wplocation') . '</h3><p>' . esc_html__('Use country names or two-letter codes.', 'wplocation') . '</p><pre>[wplocation_target country="US, PK"]Content for visitors in the US or Pakistan[/wplocation_target]</pre><pre>[wplocation_target exclude_country="US"]Content outside the US[/wplocation_target]</pre></section>';
+        echo '<section class="wplocation-panel"><h3>' . esc_html__('Show content by country', 'wplocation') . '</h3><p>' . esc_html__('Use country names or two-letter codes. Older [locationtarget] markup is translated during standard post and text-widget rendering. Use the prefixed shortcode for new content; custom integrations need their own review.', 'wplocation') . '</p><pre>[wplocation_target country="US, PK"]Content for visitors in the US or Pakistan[/wplocation_target]</pre><pre>[wplocation_target exclude_country="US"]Content outside the US[/wplocation_target]</pre></section>';
         echo '<section class="wplocation-panel"><h3>' . esc_html__('Display the detected country', 'wplocation') . '</h3><p>' . esc_html__('Show the country name, code or flag emoji. Provide a fallback when no country can be detected. Flag appearance depends on the visitor’s device.', 'wplocation') . '</p><pre>[wplocation_country fallback="your region"]</pre><pre>[wplocation_country format="code" fallback="Unknown"]</pre><pre>[wplocation_country format="flag" fallback="Unknown"]</pre></section>';
     } elseif ($tab === 'settings') {
-        echo '<div class="wplocation-section-heading"><p class="wplocation-label">' . esc_html__('DATA SOURCES', 'wplocation') . '</p><h2>' . esc_html__('Settings', 'wplocation') . '</h2><p>' . esc_html__('Choose one local country database and its update method. Your rules stay in place if you change providers.', 'wplocation') . '</p></div>';
+        echo '<div class="wplocation-section-heading"><p class="wplocation-label">' . esc_html__('DATA SOURCES', 'wplocation') . '</p><h2>' . esc_html__('Settings', 'wplocation') . '</h2><p>' . esc_html__('Configure a local country database and its update method. A separately enabled trusted source can also supply a country. Your rules stay in place when the source changes.', 'wplocation') . '</p></div>';
         $current_type = '';
         $current_path = wplocation_database_path();
         if (is_file($current_path)) { try { $source_reader = new \MaxMind\Db\Reader($current_path); $current_type = (string) $source_reader->metadata()->databaseType; $source_reader->close(); } catch (Throwable $error) { $current_type = ''; } }
@@ -237,8 +271,12 @@ function wplocation_settings_page() {
             require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
             $suggested_private_dir = wplocation_private_database_directory(dirname($current_path), new WP_Filesystem_Direct(null)) ?: '';
         }
-        $current_label = $current_type === 'GeoLite2-Country' ? 'MaxMind GeoLite2 Country' : __('No valid country database selected', 'wplocation');
-        echo '<section class="wplocation-panel wplocation-source-summary"><p class="wplocation-label">' . esc_html__('ACTIVE COUNTRY SOURCE', 'wplocation') . '</p><h2>' . esc_html($current_label) . '</h2><p>' . esc_html__('To switch sources, choose a setup path below. A successful switch disables the old automatic updater; enable updates for the new source after verifying a test lookup.', 'wplocation') . '</p><div class="wplocation-source-actions"><a class="button button-primary" href="#wplocation-source-maxmind">' . esc_html__('Use MaxMind', 'wplocation') . '</a><a class="button" href="#wplocation-source-file">' . esc_html__('Use an existing MMDB', 'wplocation') . '</a><a class="button" href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Test the current source', 'wplocation') . '</a></div></section>';
+        $optional_source = wplocation_country_source_admin_status();
+        $current_label = $optional_source ? ($optional_source['label'] ?? __('Optional country source', 'wplocation')) : ($current_type === 'GeoLite2-Country' ? 'MaxMind GeoLite2 Country' : __('No valid country database selected', 'wplocation'));
+        $source_help = $optional_source ? __('This optional source is enabled. Open its page through your distribution to verify the current request. A local database can remain as fallback.', 'wplocation') : __('Choose a setup path below. A successful local database switch disables the old automatic updater; enable updates for the new local file after verifying a test lookup.', 'wplocation');
+        echo '<section class="wplocation-panel wplocation-source-summary"><p class="wplocation-label">' . esc_html__('ACTIVE COUNTRY SOURCE', 'wplocation') . '</p><h2>' . esc_html($current_label) . '</h2><p>' . esc_html($source_help) . '</p><div class="wplocation-source-actions">';
+        if ($optional_source) { echo '<a class="button button-primary" href="' . esc_url($optional_source['url'] ?? wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Check CloudFront source', 'wplocation') . '</a>'; }
+        echo '<a class="button" href="#wplocation-source-maxmind">' . esc_html__('Use MaxMind', 'wplocation') . '</a><a class="button" href="#wplocation-source-file">' . esc_html__('Use an existing MMDB', 'wplocation') . '</a><a class="button" href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Test the current source', 'wplocation') . '</a></div></section>';
         echo '<section class="wplocation-panel" id="wplocation-source-file"><p class="wplocation-label">' . esc_html__('EXISTING FILE', 'wplocation') . '</p><h2>' . esc_html__('Local database', 'wplocation') . '</h2><p>' . esc_html__('Choose a licensed country MMDB on this server. Keep it outside the public web directory. Visitor IP addresses stay on your server during lookups.', 'wplocation') . '</p>';
         if (defined('WPLOCATION_GEOIP_DB_PATH')) {
             echo '<p>' . esc_html__('The database path is managed in wp-config.php. Remove or change WPLOCATION_GEOIP_DB_PATH there before switching providers here.', 'wplocation') . '</p>';
@@ -301,24 +339,47 @@ function wplocation_settings_page() {
     echo '</div>';
 }
 
-/** Informational catalog only: premium code lives in a separate add-on. */
+/** Manage separately installed add-ons and compare the current WPLocation plans. */
 function wplocation_render_addons() {
-    echo '<div class="wplocation-section-heading"><p class="wplocation-label">' . esc_html__('EXTEND WPLocation', 'wplocation') . '</p><h2>' . esc_html__('Add-ons & Upgrade', 'wplocation') . '</h2><p>' . esc_html__('Free, Pro and add-ons are separate plugins. Check the WPLocation site for current availability, compatibility and pricing.', 'wplocation') . '</p></div>';
-    $offers = array(
-        array(__('Included in Free', 'wplocation'), __('Post, page and category country rules, shortcodes, a local country database and diagnostics.', 'wplocation'), wplocation_admin_url(array('tab' => 'settings'))),
-        array(__('WPLocation Pro', 'wplocation'), __('A separate licensed plugin for WooCommerce Markets, Geo Redirects, Forms & Campaigns and Geo Analytics. Free stays active alongside Pro.', 'wplocation'), 'https://wplocation.com/downloads/pro/'),
-        array(__('Optional add-ons', 'wplocation'), __('CloudFront Country Source, Affiliate Link Localization and Agency Toolkit are separate plugins with their own setup and eligibility.', 'wplocation'), 'https://wplocation.com/add-ons/'),
-        array(__('Future integrations', 'wplocation'), __('Additional integrations are described as planned on the website until released.', 'wplocation'), 'https://wplocation.com/add-ons/'),
-    );
+    require_once ABSPATH . 'wp-admin/includes/plugin.php';
+    echo '<div class="wplocation-section-heading"><p class="wplocation-label">' . esc_html__('YOUR WORKSPACE', 'wplocation') . '</p><h2>' . esc_html__('Add-ons & Upgrade', 'wplocation') . '</h2><p>' . esc_html__('Switch installed add-ons on only when you need them. Turning one off keeps its saved settings and rules.', 'wplocation') . '</p></div>';
+    // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only status after a nonce-protected action.
+    if (isset($_GET['addon_changed'])) { echo '<div class="notice notice-success inline" role="status"><p>' . esc_html__('Add-on status updated. Check its setup page and purge any external page or CDN cache.', 'wplocation') . '</p></div>'; }
     echo '<div class="wplocation-addon-grid">';
-    foreach ($offers as $offer) {
-        echo '<article class="wplocation-panel wplocation-addon-card"><h3>' . esc_html($offer[0]) . '</h3><p>' . esc_html($offer[1]) . '</p><a href="' . esc_url($offer[2]) . '">' . esc_html__('Learn more →', 'wplocation') . '</a></article>';
+    foreach (wplocation_installed_addons() as $key => $addon) {
+        $installed = file_exists(WP_PLUGIN_DIR . '/' . $addon['file']);
+        $active = $installed && is_plugin_active($addon['file']);
+        $pro_ready = !$addon['requires_pro'] || is_plugin_active('wplocation-pro/wplocation-pro.php');
+        $network = $installed && is_multisite() && is_plugin_active_for_network($addon['file']);
+        echo '<section class="wplocation-panel wplocation-addon-card"><div class="wplocation-addon-head"><div><p class="wplocation-label">' . esc_html($addon['requires_pro'] ? __('PRO ADD-ON', 'wplocation') : __('FREE ADD-ON', 'wplocation')) . '</p><h3>' . esc_html($addon['name']) . '</h3></div><span class="wplocation-addon-state ' . ($active ? 'is-on' : '') . '">' . esc_html($active ? __('On', 'wplocation') : ($installed ? __('Off', 'wplocation') : __('Not installed', 'wplocation'))) . '</span></div><p>' . esc_html($addon['description']) . '</p>';
+        if ($installed && !$network && current_user_can('activate_plugins')) {
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="wplocation-addon-toggle-form"><input type="hidden" name="action" value="wplocation_toggle_addon"><input type="hidden" name="addon" value="' . esc_attr($key) . '"><input type="hidden" name="enable" value="' . ($active ? '0' : '1') . '">';
+            wp_nonce_field('wplocation_toggle_addon_' . $key);
+            if ($active) {
+                /* translators: %s is the installed add-on name. */
+                $toggle_label = sprintf(__('Turn off %s', 'wplocation'), $addon['name']);
+            } else {
+                /* translators: %s is the installed add-on name. */
+                $toggle_label = sprintf(__('Turn on %s', 'wplocation'), $addon['name']);
+            }
+            echo '<button type="submit" class="wplocation-switch" role="switch" aria-checked="' . ($active ? 'true' : 'false') . '" ' . (!$active && !$pro_ready ? 'disabled ' : '') . 'aria-label="' . esc_attr($toggle_label) . '"><span aria-hidden="true"></span></button><span>' . esc_html($active ? __('Enabled', 'wplocation') : __('Disabled', 'wplocation')) . '</span></form>';
+            if (!$active && !$pro_ready) { echo '<p class="wplocation-note">' . esc_html__('Activate WPLocation Pro to use this add-on.', 'wplocation') . '</p>'; }
+        } elseif ($network) { echo '<p class="wplocation-note">' . esc_html__('Network active. A network administrator controls this add-on.', 'wplocation') . '</p>'; }
+        if (!$installed) { echo '<p class="wplocation-note">' . esc_html__('Install the separate plugin first. It will then appear here with a switch.', 'wplocation') . '</p>'; }
+        echo '<p><a href="' . esc_url($addon['url']) . '">' . esc_html__('Setup and download →', 'wplocation') . '</a></p></section>';
     }
-    echo '</div>';
+    echo '</div><section class="wplocation-panel"><h3>' . esc_html__('Included with Pro', 'wplocation') . '</h3><p>' . esc_html__('WooCommerce product rules, Geo Redirects, WooCommerce Markets, Forms & Campaigns and Geo Analytics are built into Pro. Manage each feature in its own WPLocation screen. Analytics stays off until you opt in.', 'wplocation') . '</p></section>';
+    wplocation_render_plan_comparison();
+}
+/** Read an optional adapter's admin state without requiring its plugin. */
+function wplocation_country_source_admin_status() {
+    $status = apply_filters('wplocation_country_source_admin_status', array());
+    return is_array($status) && !empty($status['enabled']) ? $status : array();
 }
 
 /** A short health view; configuration forms live on Settings. */
 function wplocation_render_diagnostics($ip_test_result) {
+    $source = wplocation_country_source_admin_status();
     $path = wplocation_database_path();
     $readable = is_string($path) && $path !== '' && is_file($path) && is_readable($path);
     $type = ''; $built = 0; $error = '';
@@ -331,11 +392,17 @@ function wplocation_render_diagnostics($ip_test_result) {
     $stale = $built <= 0 || $built < time() - 30 * DAY_IN_SECONDS || $built > time() + DAY_IN_SECONDS;
     $ready = !$error && $type === 'GeoLite2-Country' && !$stale;
     echo '<div class="wplocation-section-heading"><p class="wplocation-label">' . esc_html__('SITE HEALTH', 'wplocation') . '</p><h2>' . esc_html__('Diagnostics', 'wplocation') . '</h2><p>' . esc_html__('Check whether country lookups can work, then test an address. Change providers and update settings on the Settings page.', 'wplocation') . '</p></div>';
-    echo '<div class="wplocation-health-grid"><section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('DATABASE', 'wplocation') . '</p><h3>' . esc_html($ready ? __('Ready', 'wplocation') : __('Needs attention', 'wplocation')) . '</h3><p>' . esc_html($error ?: ($type !== 'GeoLite2-Country' ? __('Choose a GeoLite2 Country database.', 'wplocation') : ($stale ? __('The database date needs review.', 'wplocation') : __('The selected database can be read.', 'wplocation')))) . '</p><dl class="wplocation-facts"><dt>' . esc_html__('Source', 'wplocation') . '</dt><dd>' . esc_html($type ?: __('Unknown', 'wplocation')) . '</dd><dt>' . esc_html__('Build date', 'wplocation') . '</dt><dd>' . esc_html($built ? wp_date(get_option('date_format'), $built) : __('Unknown', 'wplocation')) . '</dd></dl><a href="' . esc_url(wplocation_admin_url(array('tab' => 'settings'))) . '">' . esc_html__('Manage database →', 'wplocation') . '</a></section>';
+    $db_heading = $ready ? __('Ready', 'wplocation') : ($source && !$readable ? __('Optional fallback', 'wplocation') : __('Needs attention', 'wplocation'));
+    $db_message = $source && !$readable ? __('CloudFront source is enabled. A local database is optional fallback; the private IP test below needs a local database.', 'wplocation') : ($error ?: ($type !== 'GeoLite2-Country' ? __('Choose a GeoLite2 Country database.', 'wplocation') : ($stale ? __('The database date needs review.', 'wplocation') : __('The selected database can be read.', 'wplocation'))));
+    echo '<div class="wplocation-health-grid"><section class="wplocation-panel"><p class="wplocation-label">' . esc_html($source ? __('LOCAL DATABASE', 'wplocation') : __('DATABASE', 'wplocation')) . '</p><h3>' . esc_html($db_heading) . '</h3><p>' . esc_html($db_message) . '</p><dl class="wplocation-facts"><dt>' . esc_html__('Source', 'wplocation') . '</dt><dd>' . esc_html($type ?: __('Unknown', 'wplocation')) . '</dd><dt>' . esc_html__('Build date', 'wplocation') . '</dt><dd>' . esc_html($built ? wp_date(get_option('date_format'), $built) : __('Unknown', 'wplocation')) . '</dd></dl><a href="' . esc_url(wplocation_admin_url(array('tab' => 'settings'))) . '">' . esc_html__('Manage database →', 'wplocation') . '</a></section>';
     $provider = get_option('wplocation_updates_enabled') ? __('MaxMind', 'wplocation') : __('Off', 'wplocation');
     $hook = 'wplocation_update_database_event';
     $status = get_option('wplocation_update_status', array());
     echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('AUTOMATIC UPDATES', 'wplocation') . '</p><h3>' . esc_html($provider) . '</h3><p>' . esc_html__('Checks run through WordPress cron when traffic or server cron triggers it.', 'wplocation') . '</p><dl class="wplocation-facts"><dt>' . esc_html__('Last result', 'wplocation') . '</dt><dd>' . esc_html(is_array($status) && isset($status['result']) ? str_replace('_', ' ', sanitize_key($status['result'])) : __('No check recorded', 'wplocation')) . '</dd><dt>' . esc_html__('Next check', 'wplocation') . '</dt><dd>' . esc_html(wp_next_scheduled($hook) ? wp_date(get_option('date_format') . ' ' . get_option('time_format'), wp_next_scheduled($hook)) : __('Not scheduled', 'wplocation')) . '</dd></dl><a href="' . esc_url(wplocation_admin_url(array('tab' => 'logs'))) . '">' . esc_html__('View activity log →', 'wplocation') . '</a></section></div>';
+    if ($source) {
+        $request_ok = !empty($source['origin_verified']) && !empty($source['viewer_valid']);
+        echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('ACTIVE COUNTRY SOURCE', 'wplocation') . '</p><h3>' . esc_html($source['label'] ?? __('Optional adapter', 'wplocation')) . '</h3><p>' . esc_html($request_ok ? __('Origin token and viewer address are verified on this request. Check the country header on the source page.', 'wplocation') : __('The source is enabled, but this admin request is not verified. Open the source page through your CloudFront distribution and check its token, viewer address and country header.', 'wplocation')) . '</p><a href="' . esc_url($source['url'] ?? wplocation_admin_url(array('tab' => 'settings'))) . '">' . esc_html__('Check source status →', 'wplocation') . '</a></section>';
+    }
     echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('PRIVATE TEST', 'wplocation') . '</p><h3>' . esc_html__('Test an IP address', 'wplocation') . '</h3><p>' . esc_html__('Look up an IPv4 or IPv6 address using the local database. The test address is not saved or sent to a lookup provider.', 'wplocation') . '</p><form method="post" class="wplocation-inline-form">'; wp_nonce_field('wplocation_test_ip');
     echo '<label for="wplocation-test-ip">' . esc_html__('IP address', 'wplocation') . '</label><input type="text" id="wplocation-test-ip" name="test_ip" maxlength="45" required placeholder="' . esc_attr__('IPv4 or IPv6 address', 'wplocation') . '"><button class="button button-primary" name="wplocation_test_ip" value="1">' . esc_html__('Test address', 'wplocation') . '</button></form>';
     if ($ip_test_result !== null) { echo '<p class="wplocation-callout" role="status"><strong>' . esc_html__('Test result:', 'wplocation') . '</strong> ' . esc_html($ip_test_result) . '</p>'; }
@@ -350,32 +417,6 @@ function wplocation_render_diagnostics($ip_test_result) {
         echo '</section>';
     }
     echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('DELIVERY CHECKS', 'wplocation') . '</p><h3>' . esc_html__('Cache safety', 'wplocation') . '</h3><ul class="wplocation-checklist"><li>' . esc_html__('Purge page and CDN caches after database, rule or plugin changes. A cache can serve a response before WordPress runs.', 'wplocation') . '</li><li>' . esc_html__('Test a targeted URL from different visitor locations. IP location is approximate and cannot protect private content.', 'wplocation') . '</li></ul></section>';
-}
-
-/** Show setup state without sending an IP address to an external service. */
-function wplocation_render_overview() {
-    $state = __('Not configured', 'wplocation'); $detail = __('Choose a local country database to get started.', 'wplocation'); $healthy = false;
-    if (is_string(wplocation_database_path()) && is_file(wplocation_database_path()) && is_readable(wplocation_database_path())) {
-        try {
-            $reader = new \MaxMind\Db\Reader(wplocation_database_path()); $meta = $reader->metadata(); $reader->close();
-            $epoch = (int) $meta->buildEpoch;
-            if ($meta->databaseType !== 'GeoLite2-Country') {
-                $state = __('Action needed', 'wplocation'); $detail = __('Choose a GeoLite2 Country database.', 'wplocation');
-            } elseif ($epoch <= 0 || $epoch < time() - 30 * DAY_IN_SECONDS || $epoch > time() + DAY_IN_SECONDS) {
-                $state = __('Check data freshness', 'wplocation'); $detail = __('Check the database date and the provider’s update requirements.', 'wplocation');
-            } else {
-                $state = __('Database readable', 'wplocation'); $detail = __('Your local database is configured. Check a visitor country in Diagnostics.', 'wplocation'); $healthy = true;
-            }
-        } catch (Throwable $error) { $state = __('Cannot read database', 'wplocation'); $detail = __('Check the database file and permissions.', 'wplocation'); }
-    }
-    $updating = (bool) get_option('wplocation_updates_enabled');
-    echo '<div class="wplocation-overview"><div class="wplocation-card-grid">';
-    echo '<section class="wplocation-card"><p class="wplocation-label">' . esc_html__('COUNTRY DATA', 'wplocation') . '</p><h2>' . esc_html($state) . '</h2><span class="wplocation-status ' . ($healthy ? 'is-ready' : 'needs-attention') . '">' . esc_html($healthy ? __('Ready to test', 'wplocation') : __('Review setup', 'wplocation')) . '</span><p>' . esc_html($detail) . '</p><a href="' . esc_url(wplocation_admin_url(array('tab' => 'settings'))) . '">' . esc_html__('Manage country data →', 'wplocation') . '</a></section>';
-    echo '<section class="wplocation-card"><p class="wplocation-label">' . esc_html__('DATABASE UPDATES', 'wplocation') . '</p><h2>' . esc_html($updating ? __('Scheduled checks enabled', 'wplocation') : __('Automatic checks off', 'wplocation')) . '</h2><p>' . esc_html__('A current database improves location results. Scheduled checks rely on WordPress cron.', 'wplocation') . '</p><a href="' . esc_url(wplocation_admin_url(array('tab' => 'settings'))) . '">' . esc_html__('Manage updates →', 'wplocation') . '</a></section>';
-    echo '<section class="wplocation-card"><p class="wplocation-label">' . esc_html__('CACHE SAFETY', 'wplocation') . '</p><h2>' . esc_html__('Test your cache', 'wplocation') . '</h2><p>' . esc_html__('Existing page and CDN caches can serve the wrong location. Purge and test them after changes.', 'wplocation') . '</p><a href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('See cache guidance →', 'wplocation') . '</a></section>';
-    echo '</div><section class="wplocation-get-started"><div><p class="wplocation-label">' . esc_html__('GET STARTED', 'wplocation') . '</p><h2>' . esc_html__('Make your content relevant by country', 'wplocation') . '</h2><p>' . esc_html__('Choose a content type, select countries and test your saved rule before publishing.', 'wplocation') . '</p></div><div class="wplocation-actions">';
-    foreach (array('posts' => __('Post rules', 'wplocation'), 'pages' => __('Page rules', 'wplocation'), 'categories' => __('Category rules', 'wplocation'), 'shortcode' => __('Shortcodes', 'wplocation')) as $key => $label) { echo '<a class="button" href="' . esc_url(wplocation_admin_url(array('tab' => $key))) . '">' . esc_html($label) . '</a>'; }
-    echo '</div></section><p class="wplocation-note">' . esc_html__('IP geolocation is an estimate. Use these controls for personalization, not for protecting confidential content.', 'wplocation') . '</p></div>';
 }
 
 function wplocation_render_rule_list($tab) {
@@ -412,7 +453,19 @@ function wplocation_read_rule($tab, $id) {
     if ($tab === 'categories') { $countries = get_term_meta($id, 'wplocation_cat_location_' . $id, true); $action = get_term_meta($id, 'wplocation_action_option_' . $id, true); }
     elseif ($tab === 'pages') { $countries = get_option('wplocation_page_location_' . $id, array()); $action = get_option('wplocation_page_action_option_' . $id, ''); }
     else { $countries = get_post_meta($id, 'wplocation_post_location_' . $id, true); $action = get_post_meta($id, 'wplocation_post_action_option_' . $id, true); }
-    return array(is_array($countries) ? $countries : array(), $action ?: 'include');
+    // Present legacy ISO codes and names as the same country-picker choices.
+    $names = array();
+    foreach (wplocation_country_code_map() as $iso => $name) { $names[strtolower($iso)] = $name; $names[strtolower($name)] = $name; }
+    $names['bonaire'] = wplocation_country_code_map()['BQ'];
+    $names['saint eustatius and saba'] = wplocation_country_code_map()['BQ'];
+    if ($countries === '' || $countries === false || $countries === null) { $countries = array(); }
+    if (!is_array($countries)) { $countries = array(__('Invalid country value', 'wplocation')); }
+    $choices = array();
+    foreach ($countries as $country) {
+        $token = is_string($country) ? strtolower(trim($country)) : '';
+        $choices[] = $names[$token] ?? (is_string($country) && trim($country) !== '' ? sanitize_text_field($country) : __('Invalid country value', 'wplocation'));
+    }
+    return array(array_values(array_unique($choices)), is_string($action) && $action !== '' ? $action : 'include');
 }
 
 function wplocation_render_rule_editor($tab, $id, $draft = null, $form_error = '') {
@@ -428,6 +481,7 @@ function wplocation_render_rule_editor($tab, $id, $draft = null, $form_error = '
     if ($edit_link) { echo '<a class="button" href="' . esc_url($edit_link) . '">' . esc_html__('Edit content', 'wplocation') . '</a>'; }
     echo '</div></div>';
     if ($form_error) { echo '<div class="notice notice-error inline" role="alert"><p>' . esc_html($form_error) . '</p></div>'; }
+    if (!wplocation_country_tokens_valid($saved_countries) || !in_array($saved_action, array('include', 'exclude'), true)) { echo '<div class="notice notice-warning inline"><p>' . esc_html__('This saved audience contains an invalid value. Choose a valid audience and countries, then save to repair it. Restricted output stays hidden until the rule is valid.', 'wplocation') . '</p></div>'; }
     /* translators: %s: list of selected countries. */
     $include_format = __('Only visitors in %s can see this content.', 'wplocation');
     /* translators: %s: list of selected countries. */
@@ -488,7 +542,10 @@ function wplocation_render_rule_editor($tab, $id, $draft = null, $form_error = '
 
 /** Alert administrators when a previously working source disappears. */
 function wplocation_missing_database_notice() {
-    if (!current_user_can('manage_options') || (is_string(wplocation_database_path()) && is_file(wplocation_database_path()) && is_readable(wplocation_database_path()))) { return; }
+    // The plugin screen already has setup guidance; avoid duplicate notices.
+    // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only selects where a status notice is displayed.
+    $own_screen = isset($_GET['page']) && is_string($_GET['page']) && strpos(sanitize_key(wp_unslash($_GET['page'])), 'wplocation') === 0;
+    if ($own_screen || !current_user_can('manage_options') || wplocation_country_source_admin_status() || (is_string(wplocation_database_path()) && is_file(wplocation_database_path()) && is_readable(wplocation_database_path()))) { return; }
     echo '<div class="notice notice-warning"><p>' . esc_html__('WPLocation cannot read a country database. Content with country rules may be hidden until the database is configured. Purge page and CDN caches after setup.', 'wplocation') . ' <a href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Open diagnostics', 'wplocation') . '</a></p></div>';
 }
 add_action('admin_notices', 'wplocation_missing_database_notice');

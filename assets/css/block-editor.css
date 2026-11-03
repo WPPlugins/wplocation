@@ -1,0 +1,8 @@
+/* Editor only: the frontend receives no additional visual wrapper or CSS. */
+.wplocation-country-block-editor{border:1px solid #b9d8e7;border-radius:8px;background:#f5fbfe;padding:18px;color:#173449}
+.wplocation-country-block-editor .wplocation-block-heading{display:flex;align-items:center;flex-wrap:wrap;gap:9px;font-size:14px}
+.wplocation-country-block-editor .wplocation-block-mode{border-radius:20px;background:#e1f1fa;color:#075a86;padding:3px 9px;font-size:11px;font-weight:600}
+.wplocation-country-block-editor .wplocation-block-summary{font-size:14px;margin:12px 0 7px}
+.wplocation-country-block-editor .wplocation-block-countries{font-size:12px;color:#245879;line-height:1.6;margin:0 0 10px}
+.wplocation-country-block-editor .wplocation-block-note{font-size:12px;line-height:1.55;color:#536c7b;margin:0 0 18px}
+.wplocation-country-block-editor .wplocation-block-content{border-top:1px dashed #c0d6e3;padding:10px 0 0;background:#fff}
