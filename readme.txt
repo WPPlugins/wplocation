@@ -1,18 +1,45 @@
 === WPLocation - Geolocation and Country Rules ===
 Contributors: wplocation
-Tags: geolocation, geotargeting, country, visibility
+Tags: geolocation, geotargeting, conditional content, country, visibility
 Requires at least: 6.8
 Requires PHP: 7.4
 Tested up to: 7.1
-Stable tag: 1.1.10
+Stable tag: 1.1.11
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
-Show posts, pages, categories and selected content by visitor country with a local GeoLite2 Country database.
+WordPress geolocation and geotargeting: show posts, pages and blocks by visitor country using local GeoLite2 Country data.
 
 == Description ==
 
-WPLocation is a country visibility plugin for WordPress. Set an audience for posts, pages or categories, use the country visibility block or [wplocation_target] shortcode, and display a detected country with [wplocation_country]. The admin menu includes Settings, Diagnostics and a private activity log. Pro and optional add-ons are distributed separately; no paid feature code is bundled or locked inside this plugin. Free is distributed and updated through WordPress.org. Pro 1.4.5 or newer extends the same Free foundation and requires PHP 8.3.
+WPLocation is a free WordPress geolocation and geotargeting plugin for country-based content. Show the right post, page or content section to a visitor's detected country using a local GeoLite2 Country database.
+
+= What you can do with Free =
+
+* Set include or exclude country audiences for WordPress posts, pages and categories.
+* Show selected sections with the Country visibility block in the WordPress block editor.
+* Use [wplocation_target] for country-based conditional content and [wplocation_country] to display the detected country.
+* Search country choices, review a saved audience and test a country decision before checking the real page.
+* Check your local source and database build date in Diagnostics.
+* Use your own current licensed country database without a paid WPLocation key or visitor lookup credits.
+
+= Practical examples =
+
+Show a regional announcement on a shared page, display a country-specific message, or limit a published page to selected countries. Keep useful general content outside targeted sections. IP location is approximate: country visibility is personalization, not a firewall or access control for confidential content.
+
+= Set up your first country rule =
+
+Install Free, connect a current licensed GeoLite2 Country database in Settings, check Diagnostics and create a page audience or Country visibility block. Test allowed, denied and unknown locations and your actual page cache. Follow the illustrated setup guide: https://wplocation.com/documentation/installation/.
+
+= Free, Pro and add-ons =
+
+Free works independently and is distributed and updated through WordPress.org. Pro and specialist add-ons are separate plugins sold by WPLocation.com; keep Free active with Pro. Pro adds WooCommerce rules, Geo Redirects, Markets, Forms & Campaigns and opt-in Geo Analytics. Pro 1.4.5 or newer requires PHP 8.3. No paid feature implementation is locked inside Free.
+
+= SEO and cache behavior =
+
+Country visibility does not create translations, regional URLs or hreflang tags and does not guarantee search rankings. A crawler outside a whole-page audience can receive a 404, and a targeted section may be absent from its view. Use discoverable regional URLs when needed and treat crawlers like visitors from the same country. Setup and limitations: https://wplocation.com/documentation/geolocation-speed-seo/.
+
+= Country data, privacy and safe upgrades =
 
 Local country lookup needs a current, licensed GeoLite2 Country MMDB. Separately installed, trusted country-source adapters may provide a verified country through the extension hook; their infrastructure and privacy requirements are documented by that adapter. No visitor-country service or paid account is required by Free itself. It does not bundle location data. You can select a private server file or use your own MaxMind account ID and license key to download one from Settings. Automatic updates are opt in and off by default. When enabled, the updater contacts MaxMind for an authorized download and follows its signed Cloudflare R2 file URL. The providers receive your site's server IP and MaxMind receives the account credentials. Visitor IPs remain on your server during local lookups and are not sent by the updater. See https://dev.maxmind.com/geoip/geolite2-free-geolocation-data/, https://www.maxmind.com/en/geolite/eula, https://www.maxmind.com/en/privacy-policy and https://www.cloudflare.com/privacypolicy/.
 
@@ -50,6 +77,14 @@ No. IP location is approximate. Other APIs, feeds, queries and caches may expose
 
 No. A cache can serve an existing response before this plugin runs. Test targeted URLs from different countries and bypass or vary shared cache entries when necessary. WP Super Cache is purged on activation, updates and rule or data changes when its API is available. Other caches need their own purge or configuration.
 
+= Can country rules affect SEO? =
+
+Yes. A whole-page rule returns a 404 outside the selected audience, including for search crawlers in those countries. Core sitemap URL lists remain independent of visitor country, but listing a URL does not make its content available or guarantee indexing. Keep important general content public and use targeted sections for regional messages. The plugin does not automatically create translated URLs, hreflang tags or search ranking improvements.
+
+= Why does my page cache show a bypass? =
+
+WPLocation conservatively requests no shared caching for frontend HTML because rules, blocks, shortcodes and other integrations can personalize a response. Do not remove this protection solely because the main page has no rule. An existing CDN or page-cache response can still run before WordPress: configure and test that layer separately.
+
 == Screenshots ==
 
 1. Select the countries that can see a WordPress page and review the resulting audience.
@@ -59,6 +94,14 @@ No. A cache can serve an existing response before this plugin runs. Test targete
 5. Compare Free, Pro and separately installed add-ons.
 
 == Changelog ==
+
+= 1.1.11 =
+* Fixed WordPress core sitemap URL lists and pagination varying with the requesting country. Country rules still apply to the real content URLs.
+* Bulk-loaded rule objects, metadata and page options to avoid a database query per saved page rule.
+* Invalidated request-local rule decisions after rule edits, imports, object changes and category reassignment, with separate caches per site.
+* Added search visibility and cache guidance to the audience editor; clarified Free setup, practical uses and optional paid extensions.
+* Kept conservative shared-cache protection and all existing data, privacy and upgrade safeguards.
+
 
 = 1.1.10 =
 * Unify Free improvements in the WordPress.org plugin; retire the separate website distribution.

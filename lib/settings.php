@@ -480,6 +480,7 @@ function wplocation_render_rule_editor($tab, $id, $draft = null, $form_error = '
     $edit_link = $tab === 'categories' ? get_edit_term_link($id, 'category') : get_edit_post_link($id);
     if ($edit_link) { echo '<a class="button" href="' . esc_url($edit_link) . '">' . esc_html__('Edit content', 'wplocation') . '</a>'; }
     echo '</div></div>';
+    echo '<div class="notice notice-info inline"><p><strong>' . esc_html__('Search visibility and caching', 'wplocation') . '</strong> ' . esc_html__('Whole-page country rules can return a 404 to visitors and search crawlers outside the audience. Sitemaps list published URLs independently of location; they do not grant access or guarantee indexing. Keep important general information public and use targeted sections for regional messages. Bypass shared page caches for personalized output and test allowed, denied and unknown locations.', 'wplocation') . '</p></div>';
     if ($form_error) { echo '<div class="notice notice-error inline" role="alert"><p>' . esc_html($form_error) . '</p></div>'; }
     if (!wplocation_country_tokens_valid($saved_countries) || !in_array($saved_action, array('include', 'exclude'), true)) { echo '<div class="notice notice-warning inline"><p>' . esc_html__('This saved audience contains an invalid value. Choose a valid audience and countries, then save to repair it. Restricted output stays hidden until the rule is valid.', 'wplocation') . '</p></div>'; }
     /* translators: %s: list of selected countries. */

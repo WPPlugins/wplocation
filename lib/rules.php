@@ -57,36 +57,37 @@ function wplocation_content_allowed($post, $iso) {
 function wplocation_denied_objects($iso) {
     global $wpdb;
     static $cache = array();
-    $cache_key = get_current_blog_id() . '|' . ($iso ?: 'unknown');
+    $cache_key = get_current_blog_id() . '|' . wplocation_rule_cache_generation() . '|' . ($iso ?: 'unknown');
     if (isset($cache[$cache_key])) { return $cache[$cache_key]; }
     $posts = array();
     $categories = array();
-    $prefix = 'wplocation_post_location_';
-    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Discover only rule keys; the complete result is memoized per blog and country for this request.
-    $keys = $wpdb->get_col($wpdb->prepare("SELECT DISTINCT meta_key FROM {$wpdb->postmeta} WHERE meta_key LIKE %s", $wpdb->esc_like($prefix) . '%'));
-    foreach ($keys as $key) {
-        $suffix = substr($key, strlen($prefix));
-        if (!ctype_digit($suffix)) { continue; }
-        $id = (int) $suffix;
-        if ($id && get_post_type($id) === 'post' && !wplocation_rule_allows(get_post_meta($id, $key, true), get_post_meta($id, 'wplocation_post_action_option_' . $id, true), $iso)) { $posts[] = $id; }
+    // Discover only rules attached to real objects. Bulk-prime the core caches
+    // so metadata and option reads do not add a query per saved rule.
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Rule discovery is request-memoized; WordPress object caches serve the values below.
+    $post_ids = $wpdb->get_col($wpdb->prepare("SELECT DISTINCT p.ID FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON m.post_id = p.ID AND m.meta_key = CONCAT('wplocation_post_location_', p.ID) WHERE m.meta_key LIKE %s AND p.post_type = 'post'", $wpdb->esc_like('wplocation_post_location_') . '%'));
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Rule discovery is request-memoized; option values are bulk-primed below.
+    $page_ids = $wpdb->get_col($wpdb->prepare("SELECT p.ID FROM {$wpdb->options} o INNER JOIN {$wpdb->posts} p ON o.option_name = CONCAT('wplocation_page_location_', p.ID) WHERE o.option_name LIKE %s AND p.post_type = 'page'", $wpdb->esc_like('wplocation_page_location_') . '%'));
+    if ($post_ids) { update_meta_cache('post', $post_ids); }
+    $option_keys = array();
+    foreach ($page_ids as $id) {
+        $option_keys[] = 'wplocation_page_location_' . $id;
+        $option_keys[] = 'wplocation_page_action_option_' . $id;
     }
-    $prefix = 'wplocation_page_location_';
-    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Discover only rule keys; the complete result is memoized per blog and country for this request.
-    $keys = $wpdb->get_col($wpdb->prepare("SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like($prefix) . '%'));
-    foreach ($keys as $key) {
-        $suffix = substr($key, strlen($prefix));
-        if (!ctype_digit($suffix)) { continue; }
-        $id = (int) $suffix;
-        if ($id && get_post_type($id) === 'page' && !wplocation_rule_allows(get_option($key, array()), get_option('wplocation_page_action_option_' . $id, 'include'), $iso)) { $posts[] = $id; }
+    if ($option_keys) { wp_prime_option_caches($option_keys); }
+    foreach ($post_ids as $id) {
+        $id = (int) $id;
+        if (!wplocation_rule_allows(get_post_meta($id, 'wplocation_post_location_' . $id, true), get_post_meta($id, 'wplocation_post_action_option_' . $id, true), $iso)) { $posts[] = $id; }
     }
-    $prefix = 'wplocation_cat_location_';
-    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Discover only rule keys; the complete result is memoized per blog and country for this request.
-    $keys = $wpdb->get_col($wpdb->prepare("SELECT DISTINCT meta_key FROM {$wpdb->termmeta} WHERE meta_key LIKE %s", $wpdb->esc_like($prefix) . '%'));
-    foreach ($keys as $key) {
-        $suffix = substr($key, strlen($prefix));
-        if (!ctype_digit($suffix)) { continue; }
-        $id = (int) $suffix;
-        if ($id && !wplocation_rule_allows(get_term_meta($id, $key, true), get_term_meta($id, 'wplocation_action_option_' . $id, true), $iso)) { $categories[] = $id; }
+    foreach ($page_ids as $id) {
+        $id = (int) $id;
+        if (!wplocation_rule_allows(get_option('wplocation_page_location_' . $id, array()), get_option('wplocation_page_action_option_' . $id, 'include'), $iso)) { $posts[] = $id; }
+    }
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Rule discovery is request-memoized; metadata values are bulk-primed below.
+    $term_ids = $wpdb->get_col($wpdb->prepare("SELECT DISTINCT t.term_id FROM {$wpdb->termmeta} m INNER JOIN {$wpdb->term_taxonomy} t ON m.term_id = t.term_id AND m.meta_key = CONCAT('wplocation_cat_location_', t.term_id) WHERE m.meta_key LIKE %s AND t.taxonomy = 'category'", $wpdb->esc_like('wplocation_cat_location_') . '%'));
+    if ($term_ids) { update_meta_cache('term', $term_ids); }
+    foreach ($term_ids as $id) {
+        $id = (int) $id;
+        if (!wplocation_rule_allows(get_term_meta($id, 'wplocation_cat_location_' . $id, true), get_term_meta($id, 'wplocation_action_option_' . $id, true), $iso)) { $categories[] = $id; }
     }
     // A taxonomy filter applied to a mixed or custom-type query can hide
     // unrelated products and documentation. Exclude only actual posts instead.
@@ -107,6 +108,8 @@ function wplocation_filter_query($query) {
     if ($collecting) { return; }
     $is_rest = defined('REST_REQUEST') && REST_REQUEST;
     if ((!$is_rest && is_admin()) || (defined('WP_CLI') && WP_CLI)) { return; }
+    // Sitemap URL inventories must not depend on the visitor requesting XML.
+    if ($query->get('wplocation_core_sitemap_query')) { return; }
     if ($is_rest) {
         $types = (array) $query->get('post_type');
         if (!array_intersect($types, array('post', 'page', 'any'))) { return; }
@@ -193,3 +196,42 @@ function wplocation_rest_cache_headers($served, $result, $request) {
     return $served;
 }
 add_filter('rest_pre_serve_request', 'wplocation_rest_cache_headers', 10, 3);
+
+/** Mark core sitemap queries only; real content requests retain country rules. */
+function wplocation_mark_core_sitemap_query($args) {
+    $args['wplocation_core_sitemap_query'] = true;
+    return $args;
+}
+add_filter('wp_sitemaps_posts_query_args', 'wplocation_mark_core_sitemap_query');
+
+/** Request-local generations prevent stale decisions after edits and imports. */
+function wplocation_rule_cache_generation($invalidate = false) {
+    static $generations = array();
+    $site = get_current_blog_id();
+    if (!isset($generations[$site])) { $generations[$site] = 0; }
+    if ($invalidate) { ++$generations[$site]; }
+    return $generations[$site];
+}
+function wplocation_invalidate_rule_metadata($meta_id, $object_id, $key) {
+    if (preg_match('/^wplocation_(post_location_|post_action_option_|cat_location_|action_option_)/', $key)) {
+        wplocation_rule_cache_generation(true);
+    }
+}
+foreach (array('added_post_meta', 'updated_post_meta', 'deleted_post_meta', 'added_term_meta', 'updated_term_meta', 'deleted_term_meta') as $wplocation_meta_hook) {
+    add_action($wplocation_meta_hook, 'wplocation_invalidate_rule_metadata', 10, 3);
+}
+unset($wplocation_meta_hook);
+function wplocation_invalidate_rule_option($option) {
+    if (preg_match('/^wplocation_page_(location_|action_option_)/', $option)) {
+        wplocation_rule_cache_generation(true);
+    }
+}
+foreach (array('added_option', 'updated_option', 'deleted_option') as $wplocation_option_hook) {
+    add_action($wplocation_option_hook, 'wplocation_invalidate_rule_option');
+}
+unset($wplocation_option_hook);
+function wplocation_invalidate_rule_objects() { wplocation_rule_cache_generation(true); }
+add_action('clean_post_cache', 'wplocation_invalidate_rule_objects');
+add_action('clean_term_cache', 'wplocation_invalidate_rule_objects');
+add_action('set_object_terms', 'wplocation_invalidate_rule_objects');
+add_action('deleted_term_relationships', 'wplocation_invalidate_rule_objects');
