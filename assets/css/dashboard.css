@@ -113,3 +113,6 @@
 .wplocation-license-panel .notice{margin-left:0}
 @media(max-width:1000px){.wplocation-plan-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.wplocation-plan-grid{grid-template-columns:1fr}}
+
+/* Keep all country-source fields equally sized, including the untyped directory field. */
+.wplocation-admin input[type=text],.wplocation-admin input[type=password],.wplocation-admin input[type=search],.wplocation-admin input[type=email],.wplocation-admin input[type=url],.wplocation-admin input:not([type]),.wplocation-admin select{box-sizing:border-box;min-height:44px;line-height:1.3;padding:8px 12px;max-width:100%}

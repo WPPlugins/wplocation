@@ -4,7 +4,7 @@ Tags: geolocation, geotargeting, conditional content, country, visibility
 Requires at least: 6.8
 Requires PHP: 7.4
 Tested up to: 7.1
-Stable tag: 1.1.13
+Stable tag: 1.1.14
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -98,6 +98,9 @@ WPLocation conservatively requests no shared caching for frontend HTML because r
 5. Compare Free, Pro and separately installed add-ons.
 
 == Changelog ==
+
+= 1.1.14 =
+* Made the existing-file, MaxMind account and private-directory inputs a consistent height in WPLocation admin screens.
 
 = 1.1.13 =
 * Added an optional, repeatable country-source setup guide without an automatic admin redirect or background download.
