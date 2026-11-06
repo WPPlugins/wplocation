@@ -2,7 +2,7 @@
 /**
 Plugin Name: WPLocation - Geolocation and Country Rules
 Plugin URI: https://wplocation.com/
-Version: 1.1.11
+Version: 1.1.12
 Requires at least: 6.8
 Requires PHP: 7.4
 Author: WPLocation
@@ -21,7 +21,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define Constants
-define('WPLOCATION_VERSION', '1.1.11');
+define('WPLOCATION_VERSION', '1.1.12');
 // Paid extensions may detect the compatible Free API through this marker.
 define('WPLOCATION_PRO_COMPAT', true);
 define('WPLOCATION_COUNTRY_SOURCE_FILTER', true);

@@ -64,8 +64,6 @@ function wplocation_maxmind_install_initial($directory) {
     require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
     require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
     $filesystem = new WP_Filesystem_Direct(null);
-    $dir = wplocation_private_database_directory($directory, $filesystem);
-    if (!$dir) { return 'configuration_error'; }
     $lock = wplocation_acquire_database_lock();
     if (!$lock) { return 'busy'; }
     $archive = false; $candidate = false; $destination = false; $created = false; $committed = false;
@@ -73,6 +71,8 @@ function wplocation_maxmind_install_initial($directory) {
     $old_managed = get_option('wplocation_managed_database', false);
     $old_maxmind_updates = get_option('wplocation_updates_enabled', false);
     try {
+        list($dir, $directory_issue) = wplocation_prepare_private_database_directory($directory, $filesystem);
+        if (!$dir) { return $directory_issue; }
         if (wplocation_maxmind_credentials() !== array($account, $secret)) { return 'configuration_error'; }
         $reply = wp_safe_remote_get('https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz', array(
             'headers' => array('Authorization' => 'Basic ' . base64_encode($account . ':' . $secret)),

@@ -18,6 +18,28 @@ function wplocation_maxmind_credentials() {
     return array($account, $key);
 }
 
+/** Admin-facing setup guidance. Codes are safe for the activity log; paths and keys are not. */
+function wplocation_maxmind_setup_result_message($result) {
+    $messages = array(
+        'directory_required' => __('Enter a private directory path. It must be outside the public web root.', 'wplocation'),
+        'directory_absolute_required' => __('Enter the full server path to the private directory, beginning at the filesystem root.', 'wplocation'),
+        'directory_parent_missing' => __('The directory and its immediate parent could not be found. Create the parent directory on your server or choose another path.', 'wplocation'),
+        'directory_not_directory' => __('The path points to a file or link rather than a directory. Choose a directory.', 'wplocation'),
+        'directory_public' => __('This path is inside the public web root. Choose a directory outside the website files so the database cannot be downloaded by visitors.', 'wplocation'),
+        'directory_parent_not_writable' => __('The private directory does not exist and PHP cannot write to its parent. Create it with your host or choose a writable private parent.', 'wplocation'),
+        'directory_not_writable' => __('PHP cannot write to the selected private directory. Give the PHP process write access through ownership or permissions; do not use 777.', 'wplocation'),
+        'directory_create_failed' => __('PHP could not create the private directory. Create it outside the web root with your host, then give the PHP process write access.', 'wplocation'),
+        'not_configured' => __('Save a numeric MaxMind account ID and license key before downloading. A wp-config.php database path also prevents switching here.', 'wplocation'),
+        'configuration_error' => __('The MaxMind account settings or selected database source changed during setup. Review Settings and try again.', 'wplocation'),
+        'download_error' => __('The MaxMind download failed. Check the account entitlement and server outbound HTTPS access to MaxMind and its signed download host.', 'wplocation'),
+        'file_error' => __('The downloaded file could not be saved. Check free disk space and PHP write access to the private directory.', 'wplocation'),
+        'invalid_database' => __('The downloaded file was not a current GeoLite2 Country database. Verify your MaxMind entitlement and try again.', 'wplocation'),
+        'update_error' => __('Setup stopped while validating the download. The previous country source was retained. Contact support with this result code.', 'wplocation'),
+        'busy' => __('Another database operation is in progress. Wait for it to finish, then try again.', 'wplocation'),
+    );
+    return isset($messages[$result]) ? $messages[$result] : __('Review the result code and contact support if setup still fails.', 'wplocation');
+}
+
 function wplocation_render_activity_log() {
     $rows = get_option('wplocation_activity_log', array());
     if (!is_array($rows)) { $rows = array(); }

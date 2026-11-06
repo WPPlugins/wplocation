@@ -153,7 +153,7 @@ function wplocation_settings_page() {
         $directory = isset($_POST['maxmind_directory']) && is_string($_POST['maxmind_directory']) ? sanitize_text_field(wp_unslash($_POST['maxmind_directory'])) : '';
         $result = isset($_POST['maxmind_download_consent']) ? wplocation_maxmind_install_initial($directory) : 'not_configured';
         wplocation_record_event('maxmind_setup', $result);
-        $message = $result === 'success' ? __('GeoLite2 Country is now active. The previous file was retained and automatic updates remain off; enable them below after testing a lookup.', 'wplocation') : __('MaxMind setup did not complete. The previous source was retained. Check the account, entitlement, private directory and provider response.', 'wplocation');
+        $message = $result === 'success' ? __('GeoLite2 Country is now active. The previous file was retained and automatic updates remain off; enable them below after testing a lookup.', 'wplocation') : wplocation_maxmind_setup_result_message($result);
         echo '<div class="wrap"><h1>WPLocation</h1><p>' . esc_html($message) . ' <code>' . esc_html($result) . '</code></p><p><a href="' . esc_url(wplocation_admin_url(array('tab' => 'settings'))) . '">' . esc_html__('Return to settings', 'wplocation') . '</a></p></div>'; return;
     }
     if (in_array($tab, array('settings', 'diagnostics'), true) && isset($_POST['wplocation_update_settings'])) {
@@ -271,6 +271,11 @@ function wplocation_settings_page() {
             require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
             $suggested_private_dir = wplocation_private_database_directory(dirname($current_path), new WP_Filesystem_Direct(null)) ?: '';
         }
+        if ($suggested_private_dir === '') {
+            require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
+            require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
+            $suggested_private_dir = wplocation_suggest_private_database_directory(new WP_Filesystem_Direct(null));
+        }
         $optional_source = wplocation_country_source_admin_status();
         $current_label = $optional_source ? ($optional_source['label'] ?? __('Optional country source', 'wplocation')) : ($current_type === 'GeoLite2-Country' ? 'MaxMind GeoLite2 Country' : __('No valid country database selected', 'wplocation'));
         $source_help = $optional_source ? __('This optional source is enabled. Open its page through your distribution to verify the current request. A local database can remain as fallback.', 'wplocation') : __('Choose a setup path below. A successful local database switch disables the old automatic updater; enable updates for the new local file after verifying a test lookup.', 'wplocation');
@@ -300,9 +305,9 @@ function wplocation_settings_page() {
             echo '<p><button class="button button-primary" name="wplocation_save_maxmind_credentials" value="1">' . esc_html__('Save account', 'wplocation') . '</button></p><p><label><input type="checkbox" name="clear_maxmind_credentials" value="1"> ' . esc_html__('Remove saved credentials and disable MaxMind updates', 'wplocation') . '</label></p></form>';
         }
         if (!defined('WPLOCATION_GEOIP_DB_PATH')) {
-            echo '<h4>' . esc_html__('Download and select GeoLite2 Country', 'wplocation') . '</h4><p>' . esc_html__('Save your MaxMind account above first. Choose an existing writable private directory outside the web root. This action downloads a current database using your account and keeps the previous source if it fails.', 'wplocation') . '</p><form method="post">';
+            echo '<h4>' . esc_html__('Download and select GeoLite2 Country', 'wplocation') . '</h4><p>' . esc_html__('Save your MaxMind account above first. Choose a private directory outside the public web root. The plugin can create one new subdirectory when its parent is writable by PHP; it uses mode 0700. An existing directory must be writable by PHP. Do not use 777. The previous country source is kept if setup fails.', 'wplocation') . '</p><form method="post">';
             wp_nonce_field('wplocation_maxmind_initial');
-            echo '<p><label for="wplocation-maxmind-directory">' . esc_html__('Private directory', 'wplocation') . '</label><br><input class="regular-text" id="wplocation-maxmind-directory" name="maxmind_directory" value="' . esc_attr($suggested_private_dir) . '" required></p><p><label><input type="checkbox" name="maxmind_download_consent" value="1" required> ' . esc_html__('I agree to contact MaxMind with this server’s IP address and my saved account credentials for the download.', 'wplocation') . '</label></p><button class="button button-primary" name="wplocation_maxmind_initial" value="1">' . esc_html__('Download and select MaxMind', 'wplocation') . '</button></form>';
+            echo '<p><label for="wplocation-maxmind-directory">' . esc_html__('Private directory', 'wplocation') . '</label><br><input class="regular-text" id="wplocation-maxmind-directory" name="maxmind_directory" value="' . esc_attr($suggested_private_dir) . '" required></p><p class="description">' . esc_html($suggested_private_dir !== '' ? __('Suggested path is outside the website files. Review it before downloading; your host may require a different private path.', 'wplocation') : __('Ask your host for a writable directory outside the public web root if no private path is suggested.', 'wplocation')) . '</p><p><label><input type="checkbox" name="maxmind_download_consent" value="1" required> ' . esc_html__('I agree to contact MaxMind with this server’s IP address and my saved account credentials for the download.', 'wplocation') . '</label></p><button class="button button-primary" name="wplocation_maxmind_initial" value="1">' . esc_html__('Download and select MaxMind', 'wplocation') . '</button></form>';
         }
         echo '<form method="post">';
         wp_nonce_field('wplocation_update_settings');
@@ -407,6 +412,15 @@ function wplocation_render_diagnostics($ip_test_result) {
     echo '<label for="wplocation-test-ip">' . esc_html__('IP address', 'wplocation') . '</label><input type="text" id="wplocation-test-ip" name="test_ip" maxlength="45" required placeholder="' . esc_attr__('IPv4 or IPv6 address', 'wplocation') . '"><button class="button button-primary" name="wplocation_test_ip" value="1">' . esc_html__('Test address', 'wplocation') . '</button></form>';
     if ($ip_test_result !== null) { echo '<p class="wplocation-callout" role="status"><strong>' . esc_html__('Test result:', 'wplocation') . '</strong> ' . esc_html($ip_test_result) . '</p>'; }
     echo '</section>';
+    $events = get_option('wplocation_activity_log', array());
+    if (is_array($events)) {
+        foreach ($events as $event) {
+            if (!is_array($event) || ($event['event'] ?? '') !== 'maxmind_setup') { continue; }
+            $setup_result = sanitize_key($event['result'] ?? '');
+            echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('MAXMIND SETUP', 'wplocation') . '</p><h3>' . esc_html__('Last download attempt', 'wplocation') . '</h3><p><strong>' . esc_html(str_replace('_', ' ', $setup_result)) . '</strong></p><p>' . esc_html($setup_result === 'success' ? __('The GeoLite2 Country download completed. Test a lookup above before enabling updates.', 'wplocation') : wplocation_maxmind_setup_result_message($setup_result)) . '</p><a href="' . esc_url(wplocation_admin_url(array('tab' => 'settings'))) . '">' . esc_html__('Review MaxMind settings →', 'wplocation') . '</a></section>';
+            break;
+        }
+    }
     $lock = wplocation_database_lock_value();
     if (is_string($lock) && $lock !== '') {
         echo '<section class="wplocation-panel"><h3>' . esc_html__('Database operation lock', 'wplocation') . '</h3><p>' . esc_html__('A database operation is running or was interrupted. Settings changes must wait.', 'wplocation') . '</p>';

@@ -4,7 +4,7 @@ Tags: geolocation, geotargeting, conditional content, country, visibility
 Requires at least: 6.8
 Requires PHP: 7.4
 Tested up to: 7.1
-Stable tag: 1.1.11
+Stable tag: 1.1.12
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -59,7 +59,7 @@ The combined plugin is GPLv3 or later and contains third-party libraries under t
 
 1. If upgrading an older standalone build, back up the site and prepare a current licensed database outside the plugin folder before replacing it. Review custom shortcode integrations as described above.
 2. Install and activate WPLocation.
-3. In WPLocation > Settings, select an existing private GeoLite2 Country MMDB or save your own MaxMind credentials and download one. Alternatively define WPLOCATION_GEOIP_DB_PATH in wp-config.php; this constant takes priority. Illustrated setup: https://wplocation.com/documentation/maxmind-geolite2-country-setup/.
+3. In WPLocation > Settings, select an existing private GeoLite2 Country MMDB or save your own MaxMind credentials and download one. For a first download, choose a writable directory outside the public web root. The plugin suggests a private sibling when the host permits it and can create one new subdirectory with mode 0700; do not set directory permissions to 777. Alternatively define WPLOCATION_GEOIP_DB_PATH in wp-config.php; this constant takes priority. Illustrated setup: https://wplocation.com/documentation/maxmind-geolite2-country-setup/.
 4. In Diagnostics, verify the database date and run a private IP lookup. Create a country rule and test the page with your actual cache and CDN configuration.
 5. If you enable automatic updates, monitor WordPress cron and the update status. Purge external page and CDN caches after plugin, data or rule changes.
 
@@ -68,6 +68,10 @@ The combined plugin is GPLv3 or later and contains third-party libraries under t
 = Does it work without a MaxMind account? =
 
 Yes, if you already have a current, licensed GeoLite2 Country MMDB that you can maintain. The in-plugin GeoLite download requires your own MaxMind account and license key.
+
+= Why does the MaxMind download say the directory cannot be used? =
+
+The directory must be outside the public web root and writable by the PHP process. WPLocation can create one new subdirectory under a writable private parent. If the parent is not writable, ask your host to create a private directory and give the PHP process write access. Do not use 777 or place the database in wp-content/uploads. Settings and Diagnostics now explain the last setup failure without showing account keys or filesystem paths in the activity log.
 
 = Does it secure confidential content? =
 
@@ -94,6 +98,11 @@ WPLocation conservatively requests no shared caching for frontend HTML because r
 5. Compare Free, Pro and separately installed add-ons.
 
 == Changelog ==
+
+= 1.1.12 =
+* Fixed the first MaxMind GeoLite2 Country download setup on common hosts by suggesting a writable private sibling and safely creating one requested private subdirectory with mode 0700.
+* Replaced generic directory configuration errors with actionable private-path and write-permission guidance in Settings and Diagnostics.
+* Kept public-web-root rejection, existing database rollback, licensed data checks and MaxMind credential privacy safeguards.
 
 = 1.1.11 =
 * Fixed WordPress core sitemap URL lists and pagination varying with the requesting country. Country rules still apply to the real content URLs.

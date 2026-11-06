@@ -39,18 +39,72 @@ function wplocation_database_lock_is_old($value) {
     return is_string($value) && preg_match('/^(\d+)(?::[a-f0-9-]+)?$/', $value, $match) && (int) $match[1] > 0 && (int) $match[1] <= time() - HOUR_IN_SECONDS;
 }
 
-/** Validate a writable private directory for first database downloads. */
-function wplocation_private_database_directory($directory, $filesystem = null) {
-    $dir = is_string($directory) ? realpath($directory) : false;
-    if (!$dir || !is_dir($dir) || ($filesystem && !$filesystem->is_writable($dir))) { return false; }
-    $roots = array(realpath(ABSPATH), realpath(WP_CONTENT_DIR), realpath(WP_PLUGIN_DIR));
+/** Explain why a requested database directory cannot be used, without logging its path. */
+function wplocation_private_database_directory_issue($directory, $filesystem = null) {
+    if (!is_string($directory) || trim($directory) === '' || strpos($directory, "\0") !== false) { return 'directory_required'; }
+    $directory = trim($directory);
+    $path = wp_normalize_path($directory);
+    if ($path[0] !== '/' && !preg_match('/^[A-Za-z]:\//', $path)) { return 'directory_absolute_required'; }
+    $resolved = realpath($directory);
+    $parent = realpath(dirname($directory));
+    if ($resolved && !is_dir($resolved)) { return 'directory_not_directory'; }
+    if (!$resolved && (!$parent || !is_dir($parent) || basename($path) === '.' || basename($path) === '..')) { return 'directory_parent_missing'; }
+    $candidate = $resolved ?: $parent . DIRECTORY_SEPARATOR . basename($path);
+    $roots = array(ABSPATH, WP_CONTENT_DIR, WP_PLUGIN_DIR);
     if (!empty($_SERVER['DOCUMENT_ROOT']) && is_string($_SERVER['DOCUMENT_ROOT'])) {
-        $roots[] = realpath(sanitize_text_field(wp_unslash($_SERVER['DOCUMENT_ROOT'])));
+        $roots[] = sanitize_text_field(wp_unslash($_SERVER['DOCUMENT_ROOT']));
     }
     foreach ($roots as $root) {
-        if ($root && ($dir === $root || strpos($dir, rtrim($root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) === 0)) { return false; }
+        foreach (array($root, realpath($root)) as $public_root) {
+            if (!$public_root) { continue; }
+            $public_root = rtrim(wp_normalize_path($public_root), '/');
+            foreach (array($path, wp_normalize_path($candidate)) as $private_path) {
+                $private_path = rtrim($private_path, '/');
+                if (DIRECTORY_SEPARATOR === '\\') { $public_root = strtolower($public_root); $private_path = strtolower($private_path); }
+                if ($private_path === $public_root || strpos($private_path, $public_root . '/') === 0) { return 'directory_public'; }
+            }
+        }
     }
-    return $dir;
+    if (!$resolved) {
+        if (is_link($directory)) { return 'directory_not_directory'; }
+        if ($filesystem && !$filesystem->is_writable($parent)) { return 'directory_parent_not_writable'; }
+        return 'directory_missing';
+    }
+    if ($filesystem && !$filesystem->is_writable($resolved)) { return 'directory_not_writable'; }
+    return '';
+}
+
+/** Validate an existing private directory; other callers rely on this strict check. */
+function wplocation_private_database_directory($directory, $filesystem = null) {
+    return wplocation_private_database_directory_issue($directory, $filesystem) === '' ? realpath($directory) : false;
+}
+
+/** Create one explicitly requested private subdirectory, never a public or nested tree. */
+function wplocation_prepare_private_database_directory($directory, $filesystem) {
+    $issue = wplocation_private_database_directory_issue($directory, $filesystem);
+    if ($issue === 'directory_missing') {
+        $parent = realpath(dirname($directory));
+        if (!$parent || !$filesystem->mkdir($parent . DIRECTORY_SEPARATOR . basename(wp_normalize_path($directory)), 0700)) {
+            return array(false, 'directory_create_failed');
+        }
+        $issue = wplocation_private_database_directory_issue($directory, $filesystem);
+    }
+    return array($issue === '' ? realpath($directory) : false, $issue);
+}
+
+/** Offer a private location on common hosts without assuming the directory exists. */
+function wplocation_suggest_private_database_directory($filesystem) {
+    $parents = array(dirname(realpath(ABSPATH) ?: ABSPATH));
+    if (!empty($_SERVER['DOCUMENT_ROOT']) && is_string($_SERVER['DOCUMENT_ROOT'])) {
+        $document_root = sanitize_text_field(wp_unslash($_SERVER['DOCUMENT_ROOT']));
+        $parents[] = dirname(realpath($document_root) ?: $document_root);
+    }
+    foreach (array_unique($parents) as $parent) {
+        if (wplocation_private_database_directory($parent, $filesystem)) {
+            return rtrim($parent, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . '.wplocation';
+        }
+    }
+    return '';
 }
 
 /** Select a previously validated managed copy only for the configured source. */
