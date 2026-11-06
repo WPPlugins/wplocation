@@ -4,7 +4,7 @@ Tags: geolocation, geotargeting, conditional content, country, visibility
 Requires at least: 6.8
 Requires PHP: 7.4
 Tested up to: 7.1
-Stable tag: 1.1.12
+Stable tag: 1.1.13
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -29,7 +29,7 @@ Show a regional announcement on a shared page, display a country-specific messag
 
 = Set up your first country rule =
 
-Install Free, connect a current licensed GeoLite2 Country database in Settings, check Diagnostics and create a page audience or Country visibility block. Test allowed, denied and unknown locations and your actual page cache. Follow the illustrated setup guide: https://wplocation.com/documentation/installation/.
+Install Free and open WPLocation > Setup guide. Choose an existing licensed GeoLite2 Country .mmdb outside the public web directory, or explicitly connect your own MaxMind account and download one. Check Diagnostics and create a page audience or Country visibility block. Test allowed, denied and unknown locations and your actual page cache. Follow the illustrated setup guide: https://wplocation.com/documentation/installation/.
 
 = Free, Pro and add-ons =
 
@@ -98,6 +98,11 @@ WPLocation conservatively requests no shared caching for frontend HTML because r
 5. Compare Free, Pro and separately installed add-ons.
 
 == Changelog ==
+
+= 1.1.13 =
+* Added an optional, repeatable country-source setup guide without an automatic admin redirect or background download.
+* Fixed the existing-file form accepting a blank path and falsely reporting that a database was saved.
+* Added clear private server-path instructions, bounded suggestions for known private filenames, inline errors and a verification step.
 
 = 1.1.12 =
 * Fixed the first MaxMind GeoLite2 Country download setup on common hosts by suggesting a writable private sibling and safely creating one requested private subdirectory with mode 0700.

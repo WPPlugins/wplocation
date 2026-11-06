@@ -12,7 +12,7 @@ function wplocation_create_menu() {
     add_submenu_page(null, 'WPLocation', 'WPLocation', 'manage_options', 'wplocation/lib/settings.php', 'wplocation_settings_page');
 }
 function wplocation_admin_sections() {
-    return array('overview' => __('Overview', 'wplocation'), 'categories' => __('Categories', 'wplocation'), 'pages' => __('Pages', 'wplocation'), 'posts' => __('Posts', 'wplocation'), 'shortcode' => __('Shortcodes', 'wplocation'), 'settings' => __('Settings', 'wplocation'), 'diagnostics' => __('Diagnostics', 'wplocation'), 'logs' => __('Activity log', 'wplocation'), 'addons' => __('Add-ons & Upgrade', 'wplocation'));
+    return array('overview' => __('Overview', 'wplocation'), 'setup' => __('Setup guide', 'wplocation'), 'categories' => __('Categories', 'wplocation'), 'pages' => __('Pages', 'wplocation'), 'posts' => __('Posts', 'wplocation'), 'shortcode' => __('Shortcodes', 'wplocation'), 'settings' => __('Settings', 'wplocation'), 'diagnostics' => __('Diagnostics', 'wplocation'), 'logs' => __('Activity log', 'wplocation'), 'addons' => __('Add-ons & Upgrade', 'wplocation'));
 }
 /** Toggle only known, separately installed add-ons; their saved settings stay intact. */
 add_action('admin_post_wplocation_toggle_addon', function () {
@@ -90,6 +90,8 @@ function wplocation_settings_page() {
     if (!array_key_exists($tab, wplocation_admin_sections())) { $tab = 'overview'; }
     $id = isset($_GET['rule']) ? absint($_GET['rule']) : 0;
     $ip_test_result = null;
+    $database_form_error = '';
+    $database_form_path = null;
     if ($tab === 'diagnostics' && isset($_POST['wplocation_test_ip'])) {
         check_admin_referer('wplocation_test_ip');
         $address = isset($_POST['test_ip']) && is_string($_POST['test_ip']) ? trim(sanitize_text_field(wp_unslash($_POST['test_ip']))) : '';
@@ -182,35 +184,44 @@ function wplocation_settings_page() {
         echo '<div class="wrap"><h1>WPLocation</h1><p>' . esc_html__('Update attempted. Check the status in diagnostics and purge caches if it succeeded.', 'wplocation') . '</p><p><a href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Return to diagnostics', 'wplocation') . '</a></p></div>';
         return;
     }
-    if (in_array($tab, array('settings', 'diagnostics'), true) && isset($_POST['wplocation_save_db'])) {
+    if (in_array($tab, array('settings', 'setup', 'diagnostics'), true) && isset($_POST['wplocation_save_db'])) {
         check_admin_referer('wplocation_save_database');
         if (defined('WPLOCATION_GEOIP_DB_PATH')) { wp_die(esc_html__('The database path is set in wp-config.php.', 'wplocation')); }
-        $path = isset($_POST['database_path']) ? sanitize_text_field(wp_unslash($_POST['database_path'])) : '';
-        if ($path !== '') {
-            $resolved = realpath($path);
-            if (!$resolved || !is_file($resolved) || !is_readable($resolved) || !wplocation_private_database_directory(dirname($resolved)) || strtolower(pathinfo($resolved, PATHINFO_EXTENSION)) !== 'mmdb') { wp_die(esc_html__('Choose a readable MMDB file outside the public web directory.', 'wplocation')); }
-            try { $reader = new \MaxMind\Db\Reader($resolved); $type = $reader->metadata()->databaseType; $reader->close(); }
-            catch (Throwable $error) { wp_die(esc_html__('This file is not a readable MaxMind-format database.', 'wplocation')); }
-            if ($type !== 'GeoLite2-Country') { wp_die(esc_html__('Choose a GeoLite2 Country database.', 'wplocation')); }
-            $path = $resolved;
-        }
-        $lock = wplocation_acquire_database_lock();
-        if (!$lock) { wp_die(esc_html__('A database operation is already running. Try again later.', 'wplocation')); }
-        $saved = false;
-        try {
-            $changed = update_option('wplocation_db_path', $path, false);
-            $saved = get_option('wplocation_db_path', '') === $path;
-            if ($changed && $saved) {
-                wplocation_retire_selected_managed_database();
-                delete_option('wplocation_managed_database');
-                update_option('wplocation_updates_enabled', 0, false);
-                wplocation_update_schedule(); wplocation_purge_supported_cache();
+        $database_form_path = isset($_POST['database_path']) && is_string($_POST['database_path']) ? sanitize_text_field(wp_unslash($_POST['database_path'])) : '';
+        $validated = wplocation_validate_existing_database_path($database_form_path);
+        if (is_wp_error($validated)) {
+            $database_form_error = $validated->get_error_message();
+        } else {
+            $previous_source = wplocation_configured_database_path();
+            $lock = wplocation_acquire_database_lock();
+            if (!$lock) { $database_form_error = __('A database operation is already running. Try again later.', 'wplocation'); }
+            else {
+                try {
+                    if (wplocation_configured_database_path() !== $previous_source) {
+                        $database_form_error = __('The database source changed. Reload settings and try again.', 'wplocation');
+                    } else {
+                        update_option('wplocation_db_path', $validated, false);
+                        if (get_option('wplocation_db_path', '') !== $validated) {
+                            $database_form_error = __('The selection could not be saved. The previous source remains active.', 'wplocation');
+                        } else {
+                            if ($validated !== $previous_source) {
+                                wplocation_retire_selected_managed_database();
+                                delete_option('wplocation_managed_database');
+                                update_option('wplocation_updates_enabled', 0, false);
+                                wplocation_update_schedule();
+                                wplocation_purge_supported_cache();
+                            }
+                            wplocation_record_event('database_source', 'success');
+                        }
+                    }
+                } finally { wplocation_release_database_lock($lock); }
             }
-        } finally { wplocation_release_database_lock($lock); }
-        if (!$saved) { wp_die(esc_html__('The database selection could not be saved. The previous source remains active.', 'wplocation')); }
-        wplocation_record_event('database_source', 'success');
-        echo '<div class="wrap"><h1>' . esc_html__('WPLocation', 'wplocation') . '</h1><div class="notice notice-success"><p>' . esc_html__('Database path saved.', 'wplocation') . '</p></div><p><a href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Return to diagnostics', 'wplocation') . '</a></p></div>';
-        return;
+            if ($database_form_error === '') {
+                $destination = $tab === 'setup' ? wplocation_admin_url(array('tab' => 'setup', 'step' => 'verify')) : wplocation_admin_url(array('tab' => 'diagnostics', 'database_selected' => '1'));
+                wp_safe_redirect($destination);
+                exit;
+            }
+        }
     }
     $rule_form_error = '';
     $rule_form_values = null;
@@ -248,13 +259,15 @@ function wplocation_settings_page() {
         }
     }
     wplocation_render_admin_header($tab);
-    if (!is_file(wplocation_database_path()) && !wplocation_country_source_admin_status()) { echo '<div class="notice notice-warning"><p>' . esc_html__('No country source is configured. Targeted content is hidden until location can be detected; see Diagnostics and check your cache.', 'wplocation') . '</p></div>'; }
+    if (!is_file(wplocation_database_path()) && !wplocation_country_source_admin_status()) { echo '<div class="notice notice-warning"><p>' . esc_html__('No country source is configured. Targeted content is hidden until location can be detected; see Diagnostics and check your cache.', 'wplocation') . ' <a href="' . esc_url(wplocation_admin_url(array('tab' => 'setup'))) . '">' . esc_html__('Start guided setup', 'wplocation') . '</a></p></div>'; }
     echo '<nav class="wplocation-tabs" aria-label="' . esc_attr__('WPLocation sections', 'wplocation') . '">';
     foreach (wplocation_admin_sections() as $key => $label) {
         echo '<a class="wplocation-tab ' . ($key === $tab ? 'is-active' : '') . '" ' . ($key === $tab ? 'aria-current="page" ' : '') . 'href="' . esc_url(wplocation_admin_url(array('tab' => $key))) . '">' . esc_html($label) . '</a>';
     }
     echo '</nav>';
-    if ($tab === 'overview') {
+    if ($tab === 'setup') {
+        wplocation_render_setup_wizard($database_form_error, $database_form_path);
+    } elseif ($tab === 'overview') {
         wplocation_render_overview();
     } elseif ($tab === 'shortcode') {
         echo '<div class="wplocation-section-heading"><p class="wplocation-label">' . esc_html__('CONTENT TOOLS', 'wplocation') . '</p><h2>' . esc_html__('Shortcodes', 'wplocation') . '</h2><p>' . esc_html__('Copy these examples into post or page content. A visitor whose country is unknown does not see targeted content.', 'wplocation') . '</p></div>';
@@ -281,14 +294,9 @@ function wplocation_settings_page() {
         $source_help = $optional_source ? __('This optional source is enabled. Open its page through your distribution to verify the current request. A local database can remain as fallback.', 'wplocation') : __('Choose a setup path below. A successful local database switch disables the old automatic updater; enable updates for the new local file after verifying a test lookup.', 'wplocation');
         echo '<section class="wplocation-panel wplocation-source-summary"><p class="wplocation-label">' . esc_html__('ACTIVE COUNTRY SOURCE', 'wplocation') . '</p><h2>' . esc_html($current_label) . '</h2><p>' . esc_html($source_help) . '</p><div class="wplocation-source-actions">';
         if ($optional_source) { echo '<a class="button button-primary" href="' . esc_url($optional_source['url'] ?? wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Check CloudFront source', 'wplocation') . '</a>'; }
-        echo '<a class="button" href="#wplocation-source-maxmind">' . esc_html__('Use MaxMind', 'wplocation') . '</a><a class="button" href="#wplocation-source-file">' . esc_html__('Use an existing MMDB', 'wplocation') . '</a><a class="button" href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Test the current source', 'wplocation') . '</a></div></section>';
+        echo '<a class="button button-primary" href="' . esc_url(wplocation_admin_url(array('tab' => 'setup'))) . '">' . esc_html__('Start setup guide', 'wplocation') . '</a><a class="button" href="#wplocation-source-maxmind">' . esc_html__('Use MaxMind', 'wplocation') . '</a><a class="button" href="#wplocation-source-file">' . esc_html__('Use an existing MMDB', 'wplocation') . '</a><a class="button" href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Test the current source', 'wplocation') . '</a></div></section>';
         echo '<section class="wplocation-panel" id="wplocation-source-file"><p class="wplocation-label">' . esc_html__('EXISTING FILE', 'wplocation') . '</p><h2>' . esc_html__('Local database', 'wplocation') . '</h2><p>' . esc_html__('Choose a licensed country MMDB on this server. Keep it outside the public web directory. Visitor IP addresses stay on your server during lookups.', 'wplocation') . '</p>';
-        if (defined('WPLOCATION_GEOIP_DB_PATH')) {
-            echo '<p>' . esc_html__('The database path is managed in wp-config.php. Remove or change WPLOCATION_GEOIP_DB_PATH there before switching providers here.', 'wplocation') . '</p>';
-        } else {
-            echo '<form method="post">'; wp_nonce_field('wplocation_save_database');
-            echo '<label for="wplocation-db-path">' . esc_html__('Existing private GeoLite2 Country MMDB file path', 'wplocation') . '</label> <input class="regular-text" id="wplocation-db-path" name="database_path" value="' . esc_attr(get_option('wplocation_db_path', '')) . '"> <button class="button" name="wplocation_save_db" value="1">' . esc_html__('Select this database', 'wplocation') . '</button><p class="description">' . esc_html__('Selecting a different file turns off automatic updates; your old file remains on disk.', 'wplocation') . '</p></form>';
-        }
+        wplocation_render_existing_database_form($database_form_error, $database_form_path);
         if (wplocation_active_database_path() !== wplocation_configured_database_path()) {
             echo '<p>' . esc_html__('The plugin is using a managed database copy. Older recorded copies are eligible for scheduled cleanup after two days; review provider deletion requirements and any other copies. Active file:', 'wplocation') . ' <code>' . esc_html(wplocation_active_database_path()) . '</code></p><form method="post">';
             wp_nonce_field('wplocation_use_configured_db');
@@ -331,6 +339,8 @@ function wplocation_settings_page() {
         }
         echo '</section>';
     } elseif ($tab === 'diagnostics') {
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only success notice after a nonce-protected save.
+        if (isset($_GET['database_selected']) && $_GET['database_selected'] === '1') { echo '<div class="notice notice-success inline" role="status"><p>' . esc_html__('GeoLite2 Country database selected and verified. Test an IP address below before publishing country rules.', 'wplocation') . '</p></div>'; }
         wplocation_render_diagnostics($ip_test_result);
     } elseif ($tab === 'addons') {
         wplocation_render_addons();
