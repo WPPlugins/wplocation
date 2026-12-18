@@ -73,7 +73,7 @@ function wplocation_denied_objects($iso) {
         $option_keys[] = 'wplocation_page_location_' . $id;
         $option_keys[] = 'wplocation_page_action_option_' . $id;
     }
-    if ($option_keys) { wp_prime_option_caches($option_keys); }
+    if ($option_keys && function_exists('wp_prime_option_caches')) { wp_prime_option_caches($option_keys); }
     foreach ($post_ids as $id) {
         $id = (int) $id;
         if (!wplocation_rule_allows(get_post_meta($id, 'wplocation_post_location_' . $id, true), get_post_meta($id, 'wplocation_post_action_option_' . $id, true), $iso)) { $posts[] = $id; }
@@ -147,9 +147,59 @@ function wplocation_mark_editor_rest_query($args, $request) {
 add_filter('rest_post_query', 'wplocation_mark_editor_rest_query', 10, 2);
 add_filter('rest_page_query', 'wplocation_mark_editor_rest_query', 10, 2);
 
-/** Ask compatible caches not to store personalized frontend HTML. */
+/** True when saved post, page or category audiences exist on this site. */
+function wplocation_site_has_object_rules() {
+    $summary = wplocation_rule_summary();
+    return ((int) ($summary['posts'] ?? 0) + (int) ($summary['pages'] ?? 0) + (int) ($summary['categories'] ?? 0)) > 0;
+}
+
+/** Detect shortcodes or the Country visibility block in stored content. */
+function wplocation_content_has_targeting($content) {
+    if (!is_string($content) || $content === '') { return false; }
+    return strpos($content, '[wplocation_target') !== false
+        || strpos($content, '[wplocation_country') !== false
+        || strpos($content, '[locationtarget') !== false
+        || strpos($content, 'wp:wplocation/country-content') !== false;
+}
+
+/** Whether the current frontend response can vary by visitor country. */
+function wplocation_current_request_needs_cache_bypass() {
+    if (defined('WPLOCATION_FORCE_NO_STORE') && WPLOCATION_FORCE_NO_STORE) { return true; }
+    if (!is_singular(array('post', 'page'))) {
+        return wplocation_site_has_object_rules();
+    }
+    $post = get_queried_object();
+    if (!$post instanceof WP_Post) { return wplocation_site_has_object_rules(); }
+    if ($post->post_type === 'page') {
+        $countries = get_option('wplocation_page_location_' . $post->ID, array());
+    } else {
+        $countries = get_post_meta($post->ID, 'wplocation_post_location_' . $post->ID, true);
+    }
+    if (is_array($countries) && $countries) { return true; }
+    if ($post->post_type === 'post') {
+        foreach (get_the_category($post->ID) as $category) {
+            $term_id = (int) $category->term_id;
+            $cat_countries = get_term_meta($term_id, 'wplocation_cat_location_' . $term_id, true);
+            if (is_array($cat_countries) && $cat_countries) { return true; }
+        }
+    }
+    return wplocation_content_has_targeting($post->post_content);
+}
+
+/**
+ * Ask compatible caches not to store personalized frontend HTML.
+ * Generic pages without country audiences, blocks or shortcodes may be cached.
+ */
 function wplocation_prevent_unsafe_cache() {
     if (is_admin() || (defined('REST_REQUEST') && REST_REQUEST)) { return; }
+    $prevent = wplocation_current_request_needs_cache_bypass();
+    /**
+     * Filter whether WPLocation should disable shared page caching for this response.
+     *
+     * @param bool $prevent Whether to send no-store / DONOTCACHEPAGE.
+     */
+    $prevent = (bool) apply_filters('wplocation_should_prevent_unsafe_cache', $prevent);
+    if (!$prevent) { return; }
     // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- DONOTCACHEPAGE is the established page-cache interoperability flag.
     if (!defined('DONOTCACHEPAGE')) { define('DONOTCACHEPAGE', true); }
     if (!headers_sent()) { nocache_headers(); }
@@ -192,7 +242,10 @@ function wplocation_rest_cache_headers($served, $result, $request) {
     if (!preg_match('#^/wp/v2/(posts|pages)(/[0-9]+)?$#', $route) && $route !== '/wp/v2/search') {
         return $served;
     }
-    if (!headers_sent()) { nocache_headers(); }
+    $prevent = wplocation_site_has_object_rules();
+    /** This filter mirrors the HTML cache decision for country-aware REST collections. */
+    $prevent = (bool) apply_filters('wplocation_should_prevent_unsafe_cache', $prevent);
+    if ($prevent && !headers_sent()) { nocache_headers(); }
     return $served;
 }
 add_filter('rest_pre_serve_request', 'wplocation_rest_cache_headers', 10, 3);

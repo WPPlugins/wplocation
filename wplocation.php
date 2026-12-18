@@ -2,8 +2,8 @@
 /**
 Plugin Name: WPLocation - Geolocation and Country Rules
 Plugin URI: https://wplocation.com/
-Version: 1.1.14
-Requires at least: 6.8
+Version: 1.1.15
+Requires at least: 6.4
 Requires PHP: 7.4
 Author: WPLocation
 Author URI: https://wplocation.com/about/
@@ -21,7 +21,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define Constants
-define('WPLOCATION_VERSION', '1.1.14');
+define('WPLOCATION_VERSION', '1.1.15');
 // Paid extensions may detect the compatible Free API through this marker.
 define('WPLOCATION_PRO_COMPAT', true);
 define('WPLOCATION_COUNTRY_SOURCE_FILTER', true);
@@ -38,6 +38,7 @@ require_once 'lib/settings.php';
 require_once 'lib/setup.php';
 require_once 'lib/updater.php';
 require_once 'lib/iso-to-country.php';
+require_once 'lib/cloudflare.php';
 require_once 'lib/handler-post.php';
 require_once 'lib/rules.php';
 require_once 'lib/block.php';

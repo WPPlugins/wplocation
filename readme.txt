@@ -1,10 +1,10 @@
 === WPLocation - Geolocation and Country Rules ===
 Contributors: wplocation
 Tags: geolocation, geotargeting, conditional content, country, visibility
-Requires at least: 6.8
+Requires at least: 6.4
 Requires PHP: 7.4
 Tested up to: 7.1
-Stable tag: 1.1.14
+Stable tag: 1.1.15
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -29,7 +29,7 @@ Show a regional announcement on a shared page, display a country-specific messag
 
 = Set up your first country rule =
 
-Install Free and open WPLocation > Setup guide. Choose an existing licensed GeoLite2 Country .mmdb outside the public web directory, or explicitly connect your own MaxMind account and download one. Check Diagnostics and create a page audience or Country visibility block. Test allowed, denied and unknown locations and your actual page cache. Follow the illustrated setup guide: https://wplocation.com/documentation/installation/.
+Install Free and open WPLocation > Setup guide. If the site is proxied through Cloudflare, enable the Cloudflare country header. Otherwise choose an existing licensed GeoLite2 Country .mmdb outside the public web directory, or connect your own MaxMind account and download one. Check Diagnostics and create a page audience or Country visibility block. Test allowed, denied and unknown locations and your actual page cache. Follow the illustrated setup guide: https://wplocation.com/documentation/installation/.
 
 = Free, Pro and add-ons =
 
@@ -41,13 +41,13 @@ Country visibility does not create translations, regional URLs or hreflang tags 
 
 = Country data, privacy and safe upgrades =
 
-Local country lookup needs a current, licensed GeoLite2 Country MMDB. Separately installed, trusted country-source adapters may provide a verified country through the extension hook; their infrastructure and privacy requirements are documented by that adapter. No visitor-country service or paid account is required by Free itself. It does not bundle location data. You can select a private server file or use your own MaxMind account ID and license key to download one from Settings. Automatic updates are opt in and off by default. When enabled, the updater contacts MaxMind for an authorized download and follows its signed Cloudflare R2 file URL. The providers receive your site's server IP and MaxMind receives the account credentials. Visitor IPs remain on your server during local lookups and are not sent by the updater. See https://dev.maxmind.com/geoip/geolite2-free-geolocation-data/, https://www.maxmind.com/en/geolite/eula, https://www.maxmind.com/en/privacy-policy and https://www.cloudflare.com/privacypolicy/.
+Local country lookup can use Cloudflare’s CF-IPCountry header when the site is proxied through Cloudflare and you opt in, or a current licensed GeoLite2 Country MMDB. Cloudflare headers are trusted only when REMOTE_ADDR is in Cloudflare’s published IP ranges; CF-Connecting-IP supplies the visitor address. Separately installed adapters (such as CloudFront Country Source) may also provide a verified country. Free does not require a paid WPLocation account or lookup credits. It does not bundle MaxMind data. You can select a private server file or use your own MaxMind account ID and license key to download one from Settings. Automatic updates are opt in and off by default. When enabled, the updater contacts MaxMind for an authorized download and follows its signed Cloudflare R2 file URL. The providers receive your site's server IP and MaxMind receives the account credentials. Visitor IPs remain on your server during local lookups and are not sent by the updater. See https://dev.maxmind.com/geoip/geolite2-free-geolocation-data/, https://www.maxmind.com/en/geolite/eula, https://www.maxmind.com/en/privacy-policy and https://www.cloudflare.com/privacypolicy/.
 
 Saved MaxMind credentials are non-autoloaded WordPress options, not encrypted at rest; they may appear in database backups. For stronger secret management, define WPLOCATION_MAXMIND_ACCOUNT_ID and WPLOCATION_MAXMIND_LICENSE_KEY in wp-config.php. Those constants take priority. The plugin does not display saved keys or record them in its activity log.
 
 Store the MMDB outside the public web root. Automatic updates save validated copies beside the configured source, select them atomically and retain the last working file on failure. Recorded unchanged retired copies can be removed after two days; configured and untracked files remain the site's responsibility. WordPress cron needs traffic or a server cron. Follow MaxMind's database update and deletion requirements. This product can use GeoLite Data created by MaxMind, available from https://www.maxmind.com/.
 
-Geolocation is approximate and these rules are for personalization, not access control for confidential content. When a country cannot be determined, restricted content is hidden. Caches and CDNs can serve the wrong country or bypass WordPress altogether. While Free is active, the plugin requests no-store responses for frontend HTML and country-aware post, page and search REST reads because targeted content can appear in posts, blocks and secondary queries. It purges WP Super Cache when its API is present, but you must configure and test any shared cache. Forwarded IP headers are not trusted by default; verified infrastructure can provide an address with the wplocation_verified_client_ip filter.
+Geolocation is approximate and these rules are for personalization, not access control for confidential content. When a country cannot be determined, restricted content is hidden. Caches and CDNs can serve the wrong country or bypass WordPress altogether. Free requests no-store for frontend HTML and country-aware post, page and search REST reads only when the response can vary by country (saved audiences, the Country visibility block, or targeting shortcodes). Generic pages without targeting may be cached. Define WPLOCATION_FORCE_NO_STORE as true to restore the previous always-bypass behavior, or use the wplocation_should_prevent_unsafe_cache filter. It purges WP Super Cache when its API is present, but you must configure and test any shared cache. Forwarded IP headers are not trusted by default; verified infrastructure can provide an address with the wplocation_verified_client_ip filter.
 
 Upgrading an older standalone build requires a current country source. A database stored inside the old plugin folder is removed by WordPress's replacement flow; this release does not bundle, restore or silently copy obsolete location data. Before updating, back up the site and rules, prepare a current licensed GeoLite2 Country MMDB outside the plugin folder and public web root, and select it with the documented upgrade preparation tool or configuration constant. Existing private database settings and audience storage keys are retained. Without a readable source, country-restricted output stays hidden and the dashboard provides recovery steps. Purge and test every external page or CDN cache after updating.
 
@@ -58,16 +58,20 @@ The combined plugin is GPLv3 or later and contains third-party libraries under t
 == Installation ==
 
 1. If upgrading an older standalone build, back up the site and prepare a current licensed database outside the plugin folder before replacing it. Review custom shortcode integrations as described above.
-2. Install and activate WPLocation.
-3. In WPLocation > Settings, select an existing private GeoLite2 Country MMDB or save your own MaxMind credentials and download one. For a first download, choose a writable directory outside the public web root. The plugin suggests a private sibling when the host permits it and can create one new subdirectory with mode 0700; do not set directory permissions to 777. Alternatively define WPLOCATION_GEOIP_DB_PATH in wp-config.php; this constant takes priority. Illustrated setup: https://wplocation.com/documentation/maxmind-geolite2-country-setup/.
-4. In Diagnostics, verify the database date and run a private IP lookup. Create a country rule and test the page with your actual cache and CDN configuration.
+2. Install and activate WPLocation. Open the guided setup notice or WPLocation > Setup guide.
+3. Choose a source: Cloudflare (proxied sites), an existing private GeoLite2 Country MMDB, or MaxMind download with your own account. For MaxMind, choose a writable directory outside the public web root; the plugin can create one new subdirectory with mode 0700. Alternatively define WPLOCATION_GEOIP_DB_PATH in wp-config.php. MaxMind guide: https://wplocation.com/documentation/maxmind-geolite2-country-setup/.
+4. In Diagnostics, verify the source. For a local database, test an IP lookup. Create a country rule and test the page with your actual cache and CDN configuration.
 5. If you enable automatic updates, monitor WordPress cron and the update status. Purge external page and CDN caches after plugin, data or rule changes.
 
 == Frequently Asked Questions ==
 
 = Does it work without a MaxMind account? =
 
-Yes, if you already have a current, licensed GeoLite2 Country MMDB that you can maintain. The in-plugin GeoLite download requires your own MaxMind account and license key.
+Yes. Use Cloudflare’s country header when the site is orange-cloud proxied and you enable that option, or provide your own licensed GeoLite2 Country MMDB. The in-plugin GeoLite download still requires your own MaxMind account and license key.
+
+= Is the Cloudflare header safe to trust? =
+
+Only when traffic reaches WordPress from Cloudflare’s published IP ranges. The option is off by default. Do not enable it if visitors can hit the origin directly and spoof CF-IPCountry. Refresh the cached Cloudflare IP ranges periodically from Settings.
 
 = Why does the MaxMind download say the directory cannot be used? =
 
@@ -87,7 +91,7 @@ Yes. A whole-page rule returns a 404 outside the selected audience, including fo
 
 = Why does my page cache show a bypass? =
 
-WPLocation conservatively requests no shared caching for frontend HTML because rules, blocks, shortcodes and other integrations can personalize a response. Do not remove this protection solely because the main page has no rule. An existing CDN or page-cache response can still run before WordPress: configure and test that layer separately.
+WPLocation requests no shared caching when the current response can vary by visitor country: saved post, page or category audiences, the Country visibility block, or targeting shortcodes. Pages without those signals may be cached. If another plugin personalizes the same response, keep testing your cache layer. Define WPLOCATION_FORCE_NO_STORE as true for the previous always-bypass behavior. An existing CDN or page-cache response can still run before WordPress: configure and test that layer separately.
 
 == Screenshots ==
 
@@ -98,6 +102,14 @@ WPLocation conservatively requests no shared caching for frontend HTML because r
 5. Compare Free, Pro and separately installed add-ons.
 
 == Changelog ==
+
+= 1.1.15 =
+* Add an opt-in Cloudflare country source that uses CF-IPCountry only when REMOTE_ADDR is in Cloudflare’s published IP ranges.
+* Request no-store page caching only when a response can vary by country; generic pages without audiences, blocks or shortcodes may be cached.
+* Add WPLOCATION_FORCE_NO_STORE and the wplocation_should_prevent_unsafe_cache filter for sites that need the previous always-bypass behavior.
+* Complete MaxMind account save and first download inside the Setup guide instead of bouncing to Settings.
+* Show a dismissible first-run setup notice after activation and point missing-source alerts to the guided setup.
+* Lower the WordPress requirement to 6.4 (needed for bulk option priming) so more sites can install Free from the directory.
 
 = 1.1.14 =
 * Made the existing-file, MaxMind account and private-directory inputs a consistent height in WPLocation admin screens.

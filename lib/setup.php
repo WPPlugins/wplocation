@@ -76,27 +76,77 @@ function wplocation_render_existing_database_form($error = '', $attempted_path =
     echo '<button class="button button-primary" name="wplocation_save_db" value="1">' . esc_html__('Select and verify database', 'wplocation') . '</button></form>';
 }
 
-/** Optional, repeatable setup screen. It does not redirect or nag on activation. */
+/** Shared MaxMind credential and first-download forms for Settings and Setup. */
+function wplocation_suggested_private_directory_for_forms() {
+    require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
+    require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
+    $filesystem = new WP_Filesystem_Direct(null);
+    $current_path = wplocation_database_path();
+    if (is_file($current_path)) {
+        $current_dir = wplocation_private_database_directory(dirname($current_path), $filesystem);
+        if ($current_dir) { return $current_dir; }
+    }
+    return wplocation_suggest_private_database_directory($filesystem);
+}
+
+function wplocation_render_maxmind_setup_forms() {
+    echo '<p>' . esc_html__('Connect your own MaxMind GeoLite2 account to download a licensed Country database. Your credentials go to MaxMind; the signed file is downloaded from Cloudflare R2. Visitor IP addresses are not sent. No download starts until you consent below.', 'wplocation') . '</p>';
+    echo '<p><a href="https://dev.maxmind.com/geoip/geolite2-free-geolocation-data/" target="_blank" rel="noopener noreferrer">' . esc_html__('Create a free MaxMind GeoLite2 account', 'wplocation') . '</a> · <a href="https://www.maxmind.com/en/geolite/eula" target="_blank" rel="noopener noreferrer">' . esc_html__('GeoLite terms', 'wplocation') . '</a> · <a href="https://www.maxmind.com/en/privacy-policy" target="_blank" rel="noopener noreferrer">' . esc_html__('MaxMind privacy', 'wplocation') . '</a></p>';
+    if (defined('WPLOCATION_MAXMIND_ACCOUNT_ID') || defined('WPLOCATION_MAXMIND_LICENSE_KEY')) {
+        echo '<p class="wplocation-callout">' . esc_html__('This site supplies MaxMind credentials through wp-config.php. Those values take priority and cannot be changed here.', 'wplocation') . '</p>';
+    } else {
+        echo '<form method="post" class="wplocation-form">';
+        wp_nonce_field('wplocation_save_maxmind_credentials');
+        echo '<label for="wplocation-maxmind-account">' . esc_html__('MaxMind account ID', 'wplocation') . '</label><input id="wplocation-maxmind-account" name="maxmind_account_id" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="20" value="' . esc_attr(get_option('wplocation_maxmind_account_id', '')) . '">';
+        echo '<label for="wplocation-maxmind-key">' . esc_html__('License key', 'wplocation') . '</label><input id="wplocation-maxmind-key" name="maxmind_license_key" type="password" autocomplete="new-password" maxlength="256" value="" placeholder="' . esc_attr(get_option('wplocation_maxmind_license_key') ? __('Saved — leave blank to keep', 'wplocation') : __('Enter your key', 'wplocation')) . '">';
+        echo '<p class="description">' . esc_html__('Saved keys are stored as a non-autoloaded WordPress option, are never displayed here, and can appear in database backups. For stronger secret handling, define the account ID and key in wp-config.php instead.', 'wplocation') . '</p>';
+        echo '<p><button class="button button-primary" name="wplocation_save_maxmind_credentials" value="1">' . esc_html__('Save account', 'wplocation') . '</button></p>';
+        echo '<p><label><input type="checkbox" name="clear_maxmind_credentials" value="1"> ' . esc_html__('Remove saved credentials and disable MaxMind updates', 'wplocation') . '</label></p></form>';
+    }
+    if (!defined('WPLOCATION_GEOIP_DB_PATH')) {
+        $suggested_private_dir = wplocation_suggested_private_directory_for_forms();
+        echo '<h4>' . esc_html__('Download and select GeoLite2 Country', 'wplocation') . '</h4>';
+        echo '<p>' . esc_html__('Save your MaxMind account above first. Choose a private directory outside the public web root. The plugin can create one new subdirectory when its parent is writable by PHP; it uses mode 0700. Do not use 777. The previous country source is kept if setup fails.', 'wplocation') . '</p>';
+        echo '<form method="post">';
+        wp_nonce_field('wplocation_maxmind_initial');
+        echo '<p><label for="wplocation-maxmind-directory">' . esc_html__('Private directory', 'wplocation') . '</label><br><input class="regular-text" id="wplocation-maxmind-directory" name="maxmind_directory" value="' . esc_attr($suggested_private_dir) . '" required></p>';
+        echo '<p class="description">' . esc_html($suggested_private_dir !== '' ? __('Suggested path is outside the website files. Review it before downloading; your host may require a different private path.', 'wplocation') : __('Ask your host for a writable directory outside the public web root if no private path is suggested.', 'wplocation')) . '</p>';
+        echo '<p><label><input type="checkbox" name="maxmind_download_consent" value="1" required> ' . esc_html__('I agree to contact MaxMind with this server’s IP address and my saved account credentials for the download.', 'wplocation') . '</label></p>';
+        echo '<button class="button button-primary" name="wplocation_maxmind_initial" value="1">' . esc_html__('Download and select MaxMind', 'wplocation') . '</button></form>';
+    }
+}
+
+/** Optional, repeatable setup screen. It does not redirect on activation. */
 function wplocation_render_setup_wizard($database_error = '', $database_path = null) {
     // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- GET only selects a setup view.
     $source = isset($_GET['source']) ? sanitize_key(wp_unslash($_GET['source'])) : '';
-    if (!in_array($source, array('existing', 'maxmind'), true)) { $source = ''; }
+    if (!in_array($source, array('existing', 'maxmind', 'cloudflare'), true)) { $source = ''; }
     // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- GET only selects a read-only verification view.
     $verify = isset($_GET['step']) && sanitize_key(wp_unslash($_GET['step'])) === 'verify';
     $base = wplocation_admin_url(array('tab' => 'setup'));
-    echo '<div class="wplocation-section-heading"><p class="wplocation-label">' . esc_html__('GUIDED SETUP', 'wplocation') . '</p><h2>' . esc_html__('Connect and check your country source', 'wplocation') . '</h2><p>' . esc_html__('Choose a private local file or download one with your MaxMind account. No service is contacted until you request a download and consent to it.', 'wplocation') . '</p></div>';
-    echo '<ol class="wplocation-wizard-progress"><li>' . esc_html__('Choose a source', 'wplocation') . '</li><li>' . esc_html__('Connect a database', 'wplocation') . '</li><li>' . esc_html__('Verify a lookup', 'wplocation') . '</li></ol>';
+    echo '<div class="wplocation-section-heading"><p class="wplocation-label">' . esc_html__('GUIDED SETUP', 'wplocation') . '</p><h2>' . esc_html__('Connect and check your country source', 'wplocation') . '</h2><p>' . esc_html__('Choose Cloudflare (if the site is proxied), a private local file, or a MaxMind download. MaxMind is contacted only when you request a download and consent to it.', 'wplocation') . '</p></div>';
+    echo '<ol class="wplocation-wizard-progress"><li>' . esc_html__('Choose a source', 'wplocation') . '</li><li>' . esc_html__('Connect', 'wplocation') . '</li><li>' . esc_html__('Verify', 'wplocation') . '</li></ol>';
     if ($verify) {
         $health = wplocation_source_health();
-        echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('STEP 3 OF 3', 'wplocation') . '</p><h2>' . esc_html($health['label']) . '</h2><p>' . esc_html($health['detail']) . '</p><div class="wplocation-source-actions"><a class="button button-primary" href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Test an IP address in Diagnostics', 'wplocation') . '</a><a class="button" href="' . esc_url($base) . '">' . esc_html__('Change setup path', 'wplocation') . '</a></div><p>' . esc_html__('After testing an allowed and denied country, check the real page through every page or CDN cache before publishing a rule.', 'wplocation') . '</p></section>';
+        echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('STEP 3 OF 3', 'wplocation') . '</p><h2>' . esc_html($health['label']) . '</h2><p>' . esc_html($health['detail']) . '</p><div class="wplocation-source-actions"><a class="button button-primary" href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Open Diagnostics', 'wplocation') . '</a><a class="button" href="' . esc_url($base) . '">' . esc_html__('Change setup path', 'wplocation') . '</a></div><p>' . esc_html__('After testing an allowed and denied country, check the real page through every page or CDN cache before publishing a rule.', 'wplocation') . '</p></section>';
         return;
     }
-    echo '<div class="wplocation-setup-choices"><a class="wplocation-panel" href="' . esc_url(add_query_arg('source', 'existing', $base)) . '"><strong>' . esc_html__('I already have a GeoLite2 Country .mmdb', 'wplocation') . '</strong><span>' . esc_html__('Select a licensed file stored outside public_html.', 'wplocation') . '</span></a><a class="wplocation-panel" href="' . esc_url(add_query_arg('source', 'maxmind', $base)) . '"><strong>' . esc_html__('Download with my MaxMind account', 'wplocation') . '</strong><span>' . esc_html__('Save your own credentials, choose a private folder and explicitly start the download.', 'wplocation') . '</span></a></div>';
-    if ($source === 'existing') {
+    echo '<div class="wplocation-setup-choices">';
+    echo '<a class="wplocation-panel" href="' . esc_url(add_query_arg('source', 'cloudflare', $base)) . '"><strong>' . esc_html__('This site uses Cloudflare', 'wplocation') . '</strong><span>' . esc_html__('Use CF-IPCountry when traffic is proxied through Cloudflare. No MaxMind account required.', 'wplocation') . '</span></a>';
+    echo '<a class="wplocation-panel" href="' . esc_url(add_query_arg('source', 'existing', $base)) . '"><strong>' . esc_html__('I already have a GeoLite2 Country .mmdb', 'wplocation') . '</strong><span>' . esc_html__('Select a licensed file stored outside public_html.', 'wplocation') . '</span></a>';
+    echo '<a class="wplocation-panel" href="' . esc_url(add_query_arg('source', 'maxmind', $base)) . '"><strong>' . esc_html__('Download with my MaxMind account', 'wplocation') . '</strong><span>' . esc_html__('Save credentials, choose a private folder and start the download here.', 'wplocation') . '</span></a>';
+    echo '</div>';
+    if ($source === 'cloudflare') {
+        echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('STEP 2 OF 3 · CLOUDFLARE', 'wplocation') . '</p><h2>' . esc_html__('Enable the Cloudflare country header', 'wplocation') . '</h2>';
+        wplocation_cloudflare_render_settings_panel(false);
+        echo '<p><a href="' . esc_url(add_query_arg('step', 'verify', $base)) . '">' . esc_html__('Enabled? Verify the source →', 'wplocation') . '</a></p></section>';
+    } elseif ($source === 'existing') {
         echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('STEP 2 OF 3 · EXISTING FILE', 'wplocation') . '</p><h2>' . esc_html__('Select your private Country file', 'wplocation') . '</h2>';
         wplocation_render_existing_database_form($database_error, $database_path);
         echo '<p><a href="' . esc_url(add_query_arg('step', 'verify', $base)) . '">' . esc_html__('Already connected? Verify the source →', 'wplocation') . '</a></p></section>';
     } elseif ($source === 'maxmind') {
-        echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('STEP 2 OF 3 · MAXMIND', 'wplocation') . '</p><h2>' . esc_html__('Download a current Country file', 'wplocation') . '</h2><ol class="wplocation-steps"><li><strong>' . esc_html__('Create a GeoLite2 account and license key', 'wplocation') . '</strong><span>' . esc_html__('MaxMind supplies the country data under its terms.', 'wplocation') . '</span></li><li><strong>' . esc_html__('Save credentials and choose a private folder', 'wplocation') . '</strong><span>' . esc_html__('Use the MaxMind section in Settings; a path outside the public web root is required.', 'wplocation') . '</span></li><li><strong>' . esc_html__('Consent and start the download', 'wplocation') . '</strong><span>' . esc_html__('The download is never started by opening this wizard.', 'wplocation') . '</span></li></ol><div class="wplocation-source-actions"><a class="button button-primary" href="' . esc_url(wplocation_admin_url(array('tab' => 'settings'))) . '#wplocation-source-maxmind">' . esc_html__('Open MaxMind setup', 'wplocation') . '</a><a class="button" href="' . esc_url(add_query_arg('step', 'verify', $base)) . '">' . esc_html__('Verify after download', 'wplocation') . '</a></div></section>';
+        echo '<section class="wplocation-panel" id="wplocation-source-maxmind"><p class="wplocation-label">' . esc_html__('STEP 2 OF 3 · MAXMIND', 'wplocation') . '</p><h2>' . esc_html__('Download a current Country file', 'wplocation') . '</h2>';
+        wplocation_render_maxmind_setup_forms();
+        echo '<p><a href="' . esc_url(add_query_arg('step', 'verify', $base)) . '">' . esc_html__('Already connected? Verify the source →', 'wplocation') . '</a></p></section>';
     }
 }

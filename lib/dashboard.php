@@ -29,7 +29,9 @@ function wplocation_source_health() {
     if ($source) {
         $health['healthy'] = !empty($source['origin_verified']) && !empty($source['viewer_valid']);
         $health['label'] = $health['healthy'] ? __('Trusted source verified', 'wplocation') : __('Check trusted source', 'wplocation');
-        $health['detail'] = __('A source adapter is enabled. Verify its country header, viewer address and origin token through your distribution; a local database may remain as fallback.', 'wplocation');
+        $health['detail'] = !empty($source['detail'])
+            ? $source['detail']
+            : __('A source adapter is enabled. Verify its country header through your CDN; a local database may remain as fallback.', 'wplocation');
         $health['url'] = $source['url'] ?? $health['url'];
         return $health;
     }
@@ -72,7 +74,7 @@ function wplocation_render_overview() {
     echo '<div class="wplocation-principles">';
     $principles = array(
         array(__('01 / GEOLOCATION RULES', 'wplocation'), __('Keep the decision clear.', 'wplocation'), __('Use include or exclude audiences for content. The visibility block and prefixed shortcodes handle selected sections.', 'wplocation'), wplocation_admin_url(array('tab' => 'shortcode')), __('Explore content tools →', 'wplocation')),
-        array(__('02 / SPEED', 'wplocation'), __('Local lookup. Correct caching.', 'wplocation'), __('Local lookups avoid a network round trip. Existing shared caches can bypass WordPress, so test country isolation before caching HTML.', 'wplocation'), 'https://wplocation.com/documentation/caching-and-cdn/', __('Cache setup guide →', 'wplocation')),
+        array(__('02 / SPEED', 'wplocation'), __('Local lookup. Correct caching.', 'wplocation'), __('Local lookups avoid a network round trip. Shared caches are blocked only on country-aware responses; still test targeted pages after publishing a rule.', 'wplocation'), 'https://wplocation.com/documentation/caching-and-cdn/', __('Cache setup guide →', 'wplocation')),
         array(__('03 / SEO', 'wplocation'), __('Give regional pages a clear path.', 'wplocation'), __('Use discoverable regional URLs and visitor choice where appropriate. Your SEO or translation tool owns canonical and hreflang output.', 'wplocation'), 'https://wplocation.com/documentation/geolocation-speed-seo/', __('Geolocation and SEO guide →', 'wplocation')),
     );
     foreach ($principles as $item) { echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html($item[0]) . '</p><h3>' . esc_html($item[1]) . '</h3><p>' . esc_html($item[2]) . '</p><a href="' . esc_url($item[3]) . '">' . esc_html($item[4]) . '</a></section>'; }

@@ -126,7 +126,31 @@ function wplocation_settings_page() {
         wplocation_record_event('database_selection', 'success');
         echo '<div class="wrap"><h1>WPLocation</h1><p>' . esc_html__('Configured database selected. Disable automatic updates if you maintain it externally, and purge other page and CDN caches.', 'wplocation') . '</p><p><a href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Return to diagnostics', 'wplocation') . '</a></p></div>'; return;
     }
-    if ($tab === 'settings' && isset($_POST['wplocation_save_maxmind_credentials'])) {
+    if (in_array($tab, array('settings', 'setup'), true) && (isset($_POST['wplocation_save_cloudflare']) || isset($_POST['wplocation_refresh_cloudflare_ips']))) {
+        check_admin_referer('wplocation_cloudflare_settings');
+        if (isset($_POST['wplocation_refresh_cloudflare_ips'])) {
+            $ranges = wplocation_cloudflare_ip_ranges(true);
+            echo '<div class="notice notice-' . ($ranges ? 'success' : 'error') . '"><p>' . esc_html($ranges ? sprintf(/* translators: %d is the number of CIDR ranges. */ _n('Downloaded %d Cloudflare IP range.', 'Downloaded %d Cloudflare IP ranges.', count($ranges), 'wplocation'), count($ranges)) : __('Could not download Cloudflare IP ranges. Check outbound HTTPS to cloudflare.com and try again.', 'wplocation')) . '</p></div>';
+        } else {
+            $enabled = isset($_POST['wplocation_cloudflare_enabled']) ? 1 : 0;
+            update_option('wplocation_cloudflare_enabled', $enabled, false);
+            if ($enabled) {
+                $ranges = wplocation_cloudflare_ip_ranges(true);
+                delete_option('wplocation_show_setup_notice');
+                wplocation_purge_supported_cache();
+                if (!$ranges) {
+                    echo '<div class="notice notice-warning"><p>' . esc_html__('Cloudflare was enabled, but IP ranges could not be downloaded yet. Refresh the ranges before trusting production traffic.', 'wplocation') . '</p></div>';
+                } else {
+                    echo '<div class="notice notice-success"><p>' . esc_html__('Cloudflare country header enabled. Open this screen through Cloudflare to verify CF-IPCountry, then purge caches and test a page.', 'wplocation') . '</p></div>';
+                }
+            } else {
+                wplocation_purge_supported_cache();
+                echo '<div class="notice notice-success"><p>' . esc_html__('Cloudflare country header disabled.', 'wplocation') . '</p></div>';
+            }
+            wplocation_record_event('cloudflare_settings', $enabled ? 'enabled' : 'disabled');
+        }
+    }
+    if (in_array($tab, array('settings', 'setup'), true) && isset($_POST['wplocation_save_maxmind_credentials'])) {
         check_admin_referer('wplocation_save_maxmind_credentials');
         if (defined('WPLOCATION_MAXMIND_ACCOUNT_ID') || defined('WPLOCATION_MAXMIND_LICENSE_KEY')) { wp_die(esc_html__('MaxMind credentials are controlled by wp-config.php on this site.', 'wplocation')); }
         $account = isset($_POST['maxmind_account_id']) && is_string($_POST['maxmind_account_id']) ? trim(sanitize_text_field(wp_unslash($_POST['maxmind_account_id']))) : '';
@@ -150,13 +174,21 @@ function wplocation_settings_page() {
         wplocation_record_event('maxmind_settings', 'success');
         echo '<div class="notice notice-success"><p>' . esc_html($clear ? __('Saved MaxMind credentials removed and updates disabled.', 'wplocation') : __('MaxMind account settings saved. The license key is never shown again.', 'wplocation')) . '</p></div>';
     }
-    if ($tab === 'settings' && isset($_POST['wplocation_maxmind_initial'])) {
+    if (in_array($tab, array('settings', 'setup'), true) && isset($_POST['wplocation_maxmind_initial'])) {
         check_admin_referer('wplocation_maxmind_initial');
         $directory = isset($_POST['maxmind_directory']) && is_string($_POST['maxmind_directory']) ? sanitize_text_field(wp_unslash($_POST['maxmind_directory'])) : '';
         $result = isset($_POST['maxmind_download_consent']) ? wplocation_maxmind_install_initial($directory) : 'not_configured';
         wplocation_record_event('maxmind_setup', $result);
-        $message = $result === 'success' ? __('GeoLite2 Country is now active. The previous file was retained and automatic updates remain off; enable them below after testing a lookup.', 'wplocation') : wplocation_maxmind_setup_result_message($result);
-        echo '<div class="wrap"><h1>WPLocation</h1><p>' . esc_html($message) . ' <code>' . esc_html($result) . '</code></p><p><a href="' . esc_url(wplocation_admin_url(array('tab' => 'settings'))) . '">' . esc_html__('Return to settings', 'wplocation') . '</a></p></div>'; return;
+        if ($result === 'success') {
+            delete_option('wplocation_show_setup_notice');
+            if ($tab === 'setup') {
+                wp_safe_redirect(wplocation_admin_url(array('tab' => 'setup', 'step' => 'verify')));
+                exit;
+            }
+        }
+        $message = $result === 'success' ? __('GeoLite2 Country is now active. The previous file was retained and automatic updates remain off; enable them in Settings after testing a lookup.', 'wplocation') : wplocation_maxmind_setup_result_message($result);
+        $return_tab = $tab === 'setup' ? 'setup' : 'settings';
+        echo '<div class="wrap"><h1>WPLocation</h1><p>' . esc_html($message) . ' <code>' . esc_html($result) . '</code></p><p><a href="' . esc_url(wplocation_admin_url(array('tab' => $return_tab))) . '">' . esc_html__('Return', 'wplocation') . '</a></p></div>'; return;
     }
     if (in_array($tab, array('settings', 'diagnostics'), true) && isset($_POST['wplocation_update_settings'])) {
         check_admin_referer('wplocation_update_settings');
@@ -212,6 +244,7 @@ function wplocation_settings_page() {
                                 wplocation_purge_supported_cache();
                             }
                             wplocation_record_event('database_source', 'success');
+                            delete_option('wplocation_show_setup_notice');
                         }
                     }
                 } finally { wplocation_release_database_lock($lock); }
@@ -278,23 +311,12 @@ function wplocation_settings_page() {
         $current_type = '';
         $current_path = wplocation_database_path();
         if (is_file($current_path)) { try { $source_reader = new \MaxMind\Db\Reader($current_path); $current_type = (string) $source_reader->metadata()->databaseType; $source_reader->close(); } catch (Throwable $error) { $current_type = ''; } }
-        $suggested_private_dir = '';
-        if (is_file($current_path)) {
-            require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
-            require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
-            $suggested_private_dir = wplocation_private_database_directory(dirname($current_path), new WP_Filesystem_Direct(null)) ?: '';
-        }
-        if ($suggested_private_dir === '') {
-            require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
-            require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
-            $suggested_private_dir = wplocation_suggest_private_database_directory(new WP_Filesystem_Direct(null));
-        }
         $optional_source = wplocation_country_source_admin_status();
         $current_label = $optional_source ? ($optional_source['label'] ?? __('Optional country source', 'wplocation')) : ($current_type === 'GeoLite2-Country' ? 'MaxMind GeoLite2 Country' : __('No valid country database selected', 'wplocation'));
         $source_help = $optional_source ? __('This optional source is enabled. Open its page through your distribution to verify the current request. A local database can remain as fallback.', 'wplocation') : __('Choose a setup path below. A successful local database switch disables the old automatic updater; enable updates for the new local file after verifying a test lookup.', 'wplocation');
         echo '<section class="wplocation-panel wplocation-source-summary"><p class="wplocation-label">' . esc_html__('ACTIVE COUNTRY SOURCE', 'wplocation') . '</p><h2>' . esc_html($current_label) . '</h2><p>' . esc_html($source_help) . '</p><div class="wplocation-source-actions">';
-        if ($optional_source) { echo '<a class="button button-primary" href="' . esc_url($optional_source['url'] ?? wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Check CloudFront source', 'wplocation') . '</a>'; }
-        echo '<a class="button button-primary" href="' . esc_url(wplocation_admin_url(array('tab' => 'setup'))) . '">' . esc_html__('Start setup guide', 'wplocation') . '</a><a class="button" href="#wplocation-source-maxmind">' . esc_html__('Use MaxMind', 'wplocation') . '</a><a class="button" href="#wplocation-source-file">' . esc_html__('Use an existing MMDB', 'wplocation') . '</a><a class="button" href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Test the current source', 'wplocation') . '</a></div></section>';
+        if ($optional_source) { echo '<a class="button button-primary" href="' . esc_url($optional_source['url'] ?? wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Check edge source', 'wplocation') . '</a>'; }
+        echo '<a class="button button-primary" href="' . esc_url(wplocation_admin_url(array('tab' => 'setup'))) . '">' . esc_html__('Start setup guide', 'wplocation') . '</a><a class="button" href="#wplocation-source-cloudflare">' . esc_html__('Use Cloudflare', 'wplocation') . '</a><a class="button" href="#wplocation-source-maxmind">' . esc_html__('Use MaxMind', 'wplocation') . '</a><a class="button" href="#wplocation-source-file">' . esc_html__('Use an existing MMDB', 'wplocation') . '</a><a class="button" href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Test the current source', 'wplocation') . '</a></div></section>';
         echo '<section class="wplocation-panel" id="wplocation-source-file"><p class="wplocation-label">' . esc_html__('EXISTING FILE', 'wplocation') . '</p><h2>' . esc_html__('Local database', 'wplocation') . '</h2><p>' . esc_html__('Choose a licensed country MMDB on this server. Keep it outside the public web directory. Visitor IP addresses stay on your server during lookups.', 'wplocation') . '</p>';
         wplocation_render_existing_database_form($database_form_error, $database_form_path);
         if (wplocation_active_database_path() !== wplocation_configured_database_path()) {
@@ -302,21 +324,10 @@ function wplocation_settings_page() {
             wp_nonce_field('wplocation_use_configured_db');
             echo '<button class="button" name="wplocation_use_configured_db" value="1">' . esc_html__('Use configured database instead', 'wplocation') . '</button></form>';
         }
-        echo '</section><section class="wplocation-panel" id="wplocation-source-maxmind"><p class="wplocation-label">' . esc_html__('YOUR MAXMIND ACCOUNT', 'wplocation') . '</p><h2>' . esc_html__('MaxMind GeoLite2 Country', 'wplocation') . '</h2><p>' . esc_html__('Connect your own MaxMind account to download and update its licensed country database. Your account credentials go to MaxMind, then the signed file is downloaded from Cloudflare R2. Visitor IP addresses are not sent. WordPress cron requires site traffic or a server cron.', 'wplocation') . '</p><p><a href="https://www.maxmind.com/en/geolite/eula">' . esc_html__('GeoLite terms', 'wplocation') . '</a> · <a href="https://www.maxmind.com/en/privacy-policy">' . esc_html__('MaxMind privacy', 'wplocation') . '</a></p>';
-        if (defined('WPLOCATION_MAXMIND_ACCOUNT_ID') || defined('WPLOCATION_MAXMIND_LICENSE_KEY')) {
-            echo '<p class="wplocation-callout">' . esc_html__('This site supplies MaxMind credentials through wp-config.php. Those values take priority and cannot be changed here.', 'wplocation') . '</p>';
-        } else {
-            echo '<form method="post" class="wplocation-form">'; wp_nonce_field('wplocation_save_maxmind_credentials');
-            echo '<label for="wplocation-maxmind-account">' . esc_html__('MaxMind account ID', 'wplocation') . '</label><input id="wplocation-maxmind-account" name="maxmind_account_id" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="20" value="' . esc_attr(get_option('wplocation_maxmind_account_id', '')) . '">';
-            echo '<label for="wplocation-maxmind-key">' . esc_html__('License key', 'wplocation') . '</label><input id="wplocation-maxmind-key" name="maxmind_license_key" type="password" autocomplete="new-password" maxlength="256" value="" placeholder="' . esc_attr(get_option('wplocation_maxmind_license_key') ? __('Saved — leave blank to keep', 'wplocation') : __('Enter your key', 'wplocation')) . '">';
-            echo '<p class="description">' . esc_html__('Saved keys are stored as a non-autoloaded WordPress option, are never displayed here, and can appear in database backups. For stronger secret handling, define the account ID and key in wp-config.php instead.', 'wplocation') . '</p>';
-            echo '<p><button class="button button-primary" name="wplocation_save_maxmind_credentials" value="1">' . esc_html__('Save account', 'wplocation') . '</button></p><p><label><input type="checkbox" name="clear_maxmind_credentials" value="1"> ' . esc_html__('Remove saved credentials and disable MaxMind updates', 'wplocation') . '</label></p></form>';
-        }
-        if (!defined('WPLOCATION_GEOIP_DB_PATH')) {
-            echo '<h4>' . esc_html__('Download and select GeoLite2 Country', 'wplocation') . '</h4><p>' . esc_html__('Save your MaxMind account above first. Choose a private directory outside the public web root. The plugin can create one new subdirectory when its parent is writable by PHP; it uses mode 0700. An existing directory must be writable by PHP. Do not use 777. The previous country source is kept if setup fails.', 'wplocation') . '</p><form method="post">';
-            wp_nonce_field('wplocation_maxmind_initial');
-            echo '<p><label for="wplocation-maxmind-directory">' . esc_html__('Private directory', 'wplocation') . '</label><br><input class="regular-text" id="wplocation-maxmind-directory" name="maxmind_directory" value="' . esc_attr($suggested_private_dir) . '" required></p><p class="description">' . esc_html($suggested_private_dir !== '' ? __('Suggested path is outside the website files. Review it before downloading; your host may require a different private path.', 'wplocation') : __('Ask your host for a writable directory outside the public web root if no private path is suggested.', 'wplocation')) . '</p><p><label><input type="checkbox" name="maxmind_download_consent" value="1" required> ' . esc_html__('I agree to contact MaxMind with this server’s IP address and my saved account credentials for the download.', 'wplocation') . '</label></p><button class="button button-primary" name="wplocation_maxmind_initial" value="1">' . esc_html__('Download and select MaxMind', 'wplocation') . '</button></form>';
-        }
+        echo '</section>';
+        wplocation_cloudflare_render_settings_panel();
+        echo '<section class="wplocation-panel" id="wplocation-source-maxmind"><p class="wplocation-label">' . esc_html__('YOUR MAXMIND ACCOUNT', 'wplocation') . '</p><h2>' . esc_html__('MaxMind GeoLite2 Country', 'wplocation') . '</h2>';
+        wplocation_render_maxmind_setup_forms();
         echo '<form method="post">';
         wp_nonce_field('wplocation_update_settings');
         echo '<label><input type="checkbox" name="enable_updates" value="1" ' . checked((bool) get_option('wplocation_updates_enabled'), true, false) . '> ' . esc_html__('Enable daily database update checks', 'wplocation') . '</label> <button class="button" name="wplocation_update_settings" value="1">' . esc_html__('Save update settings', 'wplocation') . '</button></form>';
@@ -408,7 +419,7 @@ function wplocation_render_diagnostics($ip_test_result) {
     $ready = !$error && $type === 'GeoLite2-Country' && !$stale;
     echo '<div class="wplocation-section-heading"><p class="wplocation-label">' . esc_html__('SITE HEALTH', 'wplocation') . '</p><h2>' . esc_html__('Diagnostics', 'wplocation') . '</h2><p>' . esc_html__('Check whether country lookups can work, then test an address. Change providers and update settings on the Settings page.', 'wplocation') . '</p></div>';
     $db_heading = $ready ? __('Ready', 'wplocation') : ($source && !$readable ? __('Optional fallback', 'wplocation') : __('Needs attention', 'wplocation'));
-    $db_message = $source && !$readable ? __('CloudFront source is enabled. A local database is optional fallback; the private IP test below needs a local database.', 'wplocation') : ($error ?: ($type !== 'GeoLite2-Country' ? __('Choose a GeoLite2 Country database.', 'wplocation') : ($stale ? __('The database date needs review.', 'wplocation') : __('The selected database can be read.', 'wplocation'))));
+    $db_message = $source && !$readable ? __('An edge country source is enabled. A local database is optional fallback; the private IP test below needs a local database.', 'wplocation') : ($error ?: ($type !== 'GeoLite2-Country' ? __('Choose a GeoLite2 Country database.', 'wplocation') : ($stale ? __('The database date needs review.', 'wplocation') : __('The selected database can be read.', 'wplocation'))));
     echo '<div class="wplocation-health-grid"><section class="wplocation-panel"><p class="wplocation-label">' . esc_html($source ? __('LOCAL DATABASE', 'wplocation') : __('DATABASE', 'wplocation')) . '</p><h3>' . esc_html($db_heading) . '</h3><p>' . esc_html($db_message) . '</p><dl class="wplocation-facts"><dt>' . esc_html__('Source', 'wplocation') . '</dt><dd>' . esc_html($type ?: __('Unknown', 'wplocation')) . '</dd><dt>' . esc_html__('Build date', 'wplocation') . '</dt><dd>' . esc_html($built ? wp_date(get_option('date_format'), $built) : __('Unknown', 'wplocation')) . '</dd></dl><a href="' . esc_url(wplocation_admin_url(array('tab' => 'settings'))) . '">' . esc_html__('Manage database →', 'wplocation') . '</a></section>';
     $provider = get_option('wplocation_updates_enabled') ? __('MaxMind', 'wplocation') : __('Off', 'wplocation');
     $hook = 'wplocation_update_database_event';
@@ -416,7 +427,9 @@ function wplocation_render_diagnostics($ip_test_result) {
     echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('AUTOMATIC UPDATES', 'wplocation') . '</p><h3>' . esc_html($provider) . '</h3><p>' . esc_html__('Checks run through WordPress cron when traffic or server cron triggers it.', 'wplocation') . '</p><dl class="wplocation-facts"><dt>' . esc_html__('Last result', 'wplocation') . '</dt><dd>' . esc_html(is_array($status) && isset($status['result']) ? str_replace('_', ' ', sanitize_key($status['result'])) : __('No check recorded', 'wplocation')) . '</dd><dt>' . esc_html__('Next check', 'wplocation') . '</dt><dd>' . esc_html(wp_next_scheduled($hook) ? wp_date(get_option('date_format') . ' ' . get_option('time_format'), wp_next_scheduled($hook)) : __('Not scheduled', 'wplocation')) . '</dd></dl><a href="' . esc_url(wplocation_admin_url(array('tab' => 'logs'))) . '">' . esc_html__('View activity log →', 'wplocation') . '</a></section></div>';
     if ($source) {
         $request_ok = !empty($source['origin_verified']) && !empty($source['viewer_valid']);
-        echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('ACTIVE COUNTRY SOURCE', 'wplocation') . '</p><h3>' . esc_html($source['label'] ?? __('Optional adapter', 'wplocation')) . '</h3><p>' . esc_html($request_ok ? __('Origin token and viewer address are verified on this request. Check the country header on the source page.', 'wplocation') : __('The source is enabled, but this admin request is not verified. Open the source page through your CloudFront distribution and check its token, viewer address and country header.', 'wplocation')) . '</p><a href="' . esc_url($source['url'] ?? wplocation_admin_url(array('tab' => 'settings'))) . '">' . esc_html__('Check source status →', 'wplocation') . '</a></section>';
+        $ok_message = !empty($source['detail']) ? $source['detail'] : __('The edge source is verified on this request. Confirm the country header, then test a real page.', 'wplocation');
+        $bad_message = __('The source is enabled, but this admin request is not verified. Open Settings through your CDN (Cloudflare proxy or CloudFront distribution) and confirm the edge headers.', 'wplocation');
+        echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('ACTIVE COUNTRY SOURCE', 'wplocation') . '</p><h3>' . esc_html($source['label'] ?? __('Optional adapter', 'wplocation')) . '</h3><p>' . esc_html($request_ok ? $ok_message : $bad_message) . '</p><a href="' . esc_url($source['url'] ?? wplocation_admin_url(array('tab' => 'settings'))) . '">' . esc_html__('Check source status →', 'wplocation') . '</a></section>';
     }
     echo '<section class="wplocation-panel"><p class="wplocation-label">' . esc_html__('PRIVATE TEST', 'wplocation') . '</p><h3>' . esc_html__('Test an IP address', 'wplocation') . '</h3><p>' . esc_html__('Look up an IPv4 or IPv6 address using the local database. The test address is not saved or sent to a lookup provider.', 'wplocation') . '</p><form method="post" class="wplocation-inline-form">'; wp_nonce_field('wplocation_test_ip');
     echo '<label for="wplocation-test-ip">' . esc_html__('IP address', 'wplocation') . '</label><input type="text" id="wplocation-test-ip" name="test_ip" maxlength="45" required placeholder="' . esc_attr__('IPv4 or IPv6 address', 'wplocation') . '"><button class="button button-primary" name="wplocation_test_ip" value="1">' . esc_html__('Test address', 'wplocation') . '</button></form>';
@@ -571,6 +584,8 @@ function wplocation_missing_database_notice() {
     // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only selects where a status notice is displayed.
     $own_screen = isset($_GET['page']) && is_string($_GET['page']) && strpos(sanitize_key(wp_unslash($_GET['page'])), 'wplocation') === 0;
     if ($own_screen || !current_user_can('manage_options') || wplocation_country_source_admin_status() || (is_string(wplocation_database_path()) && is_file(wplocation_database_path()) && is_readable(wplocation_database_path()))) { return; }
-    echo '<div class="notice notice-warning"><p>' . esc_html__('WPLocation cannot read a country database. Content with country rules may be hidden until the database is configured. Purge page and CDN caches after setup.', 'wplocation') . ' <a href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Open diagnostics', 'wplocation') . '</a></p></div>';
+    // Prefer the one-time welcome notice after activation so setup is not duplicated.
+    if (get_option('wplocation_show_setup_notice') === '1') { return; }
+    echo '<div class="notice notice-warning"><p>' . esc_html__('WPLocation cannot read a country database. Content with country rules may be hidden until the database is configured. Purge page and CDN caches after setup.', 'wplocation') . ' <a href="' . esc_url(wplocation_admin_url(array('tab' => 'setup'))) . '">' . esc_html__('Start guided setup', 'wplocation') . '</a> · <a href="' . esc_url(wplocation_admin_url(array('tab' => 'diagnostics'))) . '">' . esc_html__('Open diagnostics', 'wplocation') . '</a></p></div>';
 }
 add_action('admin_notices', 'wplocation_missing_database_notice');
